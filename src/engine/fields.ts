@@ -1,0 +1,65 @@
+// Deck Details: title, version, date, footer and page numbers kept in one
+// place. The author types {title}, {page} / {pages} and so on into any text;
+// we swap each for its value wrapped in invisible marks, so the next Update
+// finds and refreshes it. Nothing is guessed: only the fields typed are filled.
+
+export const FIELDS = ["title", "subtitle", "client", "version", "date", "footer", "page", "pages"] as const;
+export type FieldName = (typeof FIELDS)[number];
+export type Details = Partial<Record<FieldName, string>>;
+
+const MARK = "\u2064"; // invisible plus
+const bits = (n: number) =>
+  n
+    .toString(2)
+    .padStart(4, "0")
+    .replace(/1/g, "\u200D")
+    .replace(/0/g, "\u200C");
+const openOf = (f: FieldName) => MARK + bits(FIELDS.indexOf(f)) + MARK;
+const CLOSE = MARK + MARK;
+const FIELD_RE = /\u2064([\u200C\u200D]{4})\u2064([^\u2064]*)\u2064\u2064/g;
+const PLACEHOLDER_RE = /\{(title|subtitle|client|version|date|footer|page|pages)\}/gi;
+
+export type FieldEdit = { index: number; length: number; text: string };
+
+/** Edits that fill placeholders and refresh filled fields. Empty when nothing changes. */
+export function fieldEdits(text: string, raw: Details): FieldEdit[] {
+  // values can't hold our marks
+  const values: Details = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, v?.replace(/\u2064/g, "")]));
+  const edits: FieldEdit[] = [];
+  for (const m of text.matchAll(FIELD_RE)) {
+    if (m.index === undefined || !m[1]) continue;
+    const name = FIELDS[parseInt(m[1].replace(/\u200D/g, "1").replace(/\u200C/g, "0"), 2)];
+    if (!name) continue;
+    const v = values[name];
+    if (v === undefined || v === m[2]) continue;
+    // replace only the value, so its formatting stays
+    edits.push({ index: m.index + 6, length: (m[2] ?? "").length, text: v });
+  }
+  const filled = [...text.matchAll(FIELD_RE)].map((f) => [f.index ?? 0, (f.index ?? 0) + f[0].length]);
+  for (const m of text.matchAll(PLACEHOLDER_RE)) {
+    if (m.index === undefined || !m[1]) continue;
+    // a {placeholder} typed inside a filled value is part of that value
+    if (filled.some(([a, b]) => (m.index as number) >= a && (m.index as number) < b)) continue;
+    const name = m[1].toLowerCase() as FieldName;
+    const v = values[name];
+    if (v === undefined) continue;
+    edits.push({ index: m.index, length: m[0].length, text: openOf(name) + v + CLOSE });
+  }
+  return edits.sort((a, b) => b.index - a.index);
+}
+
+/** Turn filled fields back into {placeholders}. */
+export function unfill(text: string): string {
+  return text.replace(FIELD_RE, (_m, b: string) => `{${FIELDS[parseInt(b.replace(/\u200D/g, "1").replace(/\u200C/g, "0"), 2)]}}`);
+}
+
+/** The plain words of a text with field marks removed (values kept). */
+export const fieldsPlain = (t: string) => t.replace(FIELD_RE, "$2");
+
+export const hasFields = (t: string) => /\u2064/.test(t) || PLACEHOLDER_RE.test(t);
+
+/** "07", "7" or "VII"-free: page numbers are digits, padded to the width of the total if asked. */
+export function folio(n: number, total: number, pad: boolean): { page: string; pages: string } {
+  const w = pad ? String(total).length : 1;
+  return { page: String(n).padStart(w, "0"), pages: String(total).padStart(w, "0") };
+}
