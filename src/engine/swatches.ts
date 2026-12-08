@@ -51,3 +51,47 @@ export function autoName(hex: string, i: number): string {
   const hue = h < 20 || h >= 345 ? "Pink" : h < 60 ? "Red" : h < 95 ? "Orange" : h < 120 ? "Yellow" : h < 170 ? "Green" : h < 250 ? "Blue" : h < 300 ? "Violet" : "Plum";
   return `${tone} ${hue}`;
 }
+
+/** Give every swatch its own name ("Deep Blue", "Deep Blue 2"), so two colours are never taken for one. */
+export function uniqueNames(swatches: Swatch[]): Swatch[] {
+  const seen = new Set<string>();
+  return swatches.map((s) => {
+    let name = s.name;
+    for (let n = 2; seen.has(name.trim().toLowerCase()); n++) name = `${s.name} ${n}`;
+    seen.add(name.trim().toLowerCase());
+    return name === s.name ? s : { ...s, name };
+  });
+}
+
+/**
+ * Why a night/day switch could not be undone by switching back. Matching is by
+ * exact colour, so two swatches that end up the same colour in one mode can't
+ * be told apart afterwards. Empty when the switch is safe both ways.
+ */
+export function switchProblems(p: Palette): string[] {
+  const problems: string[] = [];
+  for (const mode of ["night", "day"] as const) {
+    const by = new Map<string, string[]>();
+    for (const s of p.swatches) {
+      const c = mode === "night" ? normHex(s.night) : (normHex(s.day) ?? normHex(s.night));
+      if (!c) continue;
+      by.set(c, [...(by.get(c) ?? []), s.name]);
+    }
+    for (const [c, names] of by) if (names.length > 1) problems.push(`${names.join(" and ")} are both ${c} in ${mode} mode.`);
+  }
+  return problems;
+}
+
+/** Pairs of swatches a set of colour changes would make identical: [changed, other, colour]. */
+export function mergesWith(current: (string | undefined)[], next: (string | undefined)[]): [number, number, string][] {
+  const out: [number, number, string][] = [];
+  const after = current.map((c, i) => normHex(next[i]) ?? normHex(c));
+  current.forEach((c, i) => {
+    const to = normHex(next[i]);
+    if (!to || to === normHex(c)) return;
+    after.forEach((o, j) => {
+      if (j !== i && o === to && !(normHex(next[j]) === to && j < i)) out.push([i, j, to]);
+    });
+  });
+  return out;
+}

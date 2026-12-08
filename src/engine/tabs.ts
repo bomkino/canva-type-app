@@ -8,7 +8,9 @@
 import type { FontSpec, Measurer } from "./measure";
 
 export const TAB_OPEN = "\u2062"; // invisible times: opens and closes a tab run
-export const TAB_RE = /\u2062[^\u2062\n]*\u2062/g;
+// A run only ever holds our spacing and dots. Matching anything else would let one
+// lost mark pair the end of a run with the start of the next and swallow the cell between.
+export const TAB_RE = /\u2062[\u00A0\u2007\u2009\u200A.]*\u2062/g;
 
 export type Leader = "dots" | "none";
 export type ColAlign = "left" | "right";
@@ -28,7 +30,7 @@ export type TabInput = {
 export type TabResult = { text: string; warnings: string[]; columns: number };
 
 export const stripTabs = (t: string) => t.replace(TAB_RE, "\t");
-export const hasTabRuns = (t: string) => /\u2062[^\u2062\n]*\u2062/.test(t);
+export const hasTabRuns = (t: string) => /\u2062[\u00A0\u2007\u2009\u200A.]*\u2062/.test(t);
 
 const NUMERIC = /^[\s(£$€₹+−-]*[\d.,:/–-]+[%)kmbn×x]*\s*$/i;
 

@@ -50,13 +50,31 @@ export function fieldEdits(text: string, raw: Details): FieldEdit[] {
 
 /** Turn filled fields back into {placeholders}. */
 export function unfill(text: string): string {
-  return text.replace(FIELD_RE, (_m, b: string) => `{${FIELDS[parseInt(b.replace(/\u200D/g, "1").replace(/\u200C/g, "0"), 2)]}}`);
+  return text.replace(FIELD_RE, (m, b: string) => {
+    const name = FIELDS[parseInt(b.replace(/\u200D/g, "1").replace(/\u200C/g, "0"), 2)];
+    return name ? `{${name}}` : m; // not one of ours: leave it
+  });
 }
 
 /** The plain words of a text with field marks removed (values kept). */
 export const fieldsPlain = (t: string) => t.replace(FIELD_RE, "$2");
 
-export const hasFields = (t: string) => /\u2064/.test(t) || PLACEHOLDER_RE.test(t);
+// no g flag here: a global regex remembers where .test() stopped and answers wrongly next time
+export const hasFields = (t: string) => /\u2064/.test(t) || /\{(title|subtitle|client|version|date|footer|page|pages)\}/i.test(t);
+
+/**
+ * Put every {placeholder} of `before` back into `after`. For tools that rewrite
+ * words one for one (Text Scramble): `after` must be as long as `before`.
+ */
+export function keepPlaceholders(before: string, after: string): string {
+  if (before.length !== after.length) return after;
+  let out = after;
+  for (const m of before.matchAll(PLACEHOLDER_RE)) {
+    if (m.index === undefined) continue;
+    out = out.slice(0, m.index) + m[0] + out.slice(m.index + m[0].length);
+  }
+  return out;
+}
 
 /** "07", "7" or "VII"-free: page numbers are digits, padded to the width of the total if asked. */
 export function folio(n: number, total: number, pad: boolean): { page: string; pages: string } {

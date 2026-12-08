@@ -41,7 +41,7 @@ import {
   switchMode,
 } from "../../canva/deck";
 import type { Palette, Swatch } from "../../engine/swatches";
-import { autoName, normHex, suggestDay, switchMap } from "../../engine/swatches";
+import { autoName, mergesWith, normHex, suggestDay, switchMap, uniqueNames } from "../../engine/swatches";
 import type { Leader } from "../../engine/tabs";
 
 type Run = (fn: () => Promise<Report>) => Promise<void>;
@@ -58,17 +58,33 @@ function useDesignKey() {
   return key;
 }
 
-function usePerDesign<T>(kind: string, key: string | undefined, fallback: T): [T, (v: T) => void] {
+function usePerDesign<T>(kind: string, key: string | undefined, fallback: T): [T, (v: T) => void, boolean] {
   const [v, setV] = useState<T>(fallback);
+  // true once the saved value is in: inputs that only read their first value wait for it
+  const [loaded, setLoaded] = useState(false);
   useEffect(() => {
-    if (key) setV(loadFor(kind, key, fallback));
+    if (!key) return;
+    setV(loadFor(kind, key, fallback));
+    setLoaded(true);
     // fallback is a constant, so only key and kind matter
   }, [key, kind]);
   const set = (next: T) => {
     setV(next);
     if (key) saveFor(kind, key, next);
   };
-  return [v, set];
+  return [v, set, loaded];
+}
+
+/** Which mode the deck is in, from colours only one mode uses. undefined: can't tell. */
+async function deckMode(p: Palette): Promise<"night" | "day" | "mixed" | undefined> {
+  const pairs = p.swatches.filter((s) => s.day && normHex(s.day) !== normHex(s.night));
+  const nights = new Set(pairs.map((s) => normHex(s.night)));
+  const days = new Set(pairs.map((s) => normHex(s.day)));
+  const used = new Set((await scanColours("deck")).map((c) => normHex(c.hex)));
+  const nightOnly = [...nights].some((h) => !days.has(h) && used.has(h));
+  const dayOnly = [...days].some((h) => !nights.has(h) && used.has(h));
+  if (nightOnly && dayOnly) return "mixed";
+  return nightOnly ? "night" : dayOnly ? "day" : undefined;
 }
 
 // ---------------- DECK TAB ----------------
@@ -76,9 +92,10 @@ function usePerDesign<T>(kind: string, key: string | undefined, fallback: T): [T
 export const DeckPanel = ({ busy, run }: Props) => {
   const key = useDesignKey();
   const [palette, setPalette] = usePerDesign<Palette>("palette", key, EMPTY_PALETTE);
-  const [pending, setPending] = useState<Record<string, string>>({});
-  const [details, setDetails] = usePerDesign<DetailSettings>("details", key, DEFAULT_DETAILS);
-  const [parent, setParent] = usePerDesign<ParentSettings>("parent", key, DEFAULT_PARENT);
+  // new colours not yet applied, by the swatch's place in the list (names can repeat and change)
+  const [pending, setPending] = useState<Record<number, string>>({});
+  const [details, setDetails, detailsLoaded] = usePerDesign<DetailSettings>("details", key, DEFAULT_DETAILS);
+  const [parent, setParent, parentLoaded] = usePerDesign<ParentSettings>("parent", key, DEFAULT_PARENT);
   const [withDetails, setWithDetails] = useState(true);
 
   const current = (s: Swatch) => (palette.mode === "day" ? (s.day ?? s.night) : s.night);
@@ -86,46 +103,68 @@ export const DeckPanel = ({ busy, run }: Props) => {
   const find = () =>
     run(async () => {
       const found: FoundColour[] = await scanColours("deck");
+      // one swatch per colour: when two share a colour (one was changed to match the other) the first stands for both
       const known = new Map<string, Swatch>();
-      for (const s of palette.swatches) known.set(normHex(current(s)) ?? "", s);
+      for (const s of palette.swatches) {
+        const h = normHex(current(s)) ?? "";
+        if (!known.has(h)) known.set(h, s);
+      }
       const swatches = found.map((f, i) => known.get(f.hex) ?? { name: autoName(f.hex, i), night: f.hex });
       // keep swatches the deck no longer uses, at the end, so names aren't lost
-      for (const s of palette.swatches) if (!swatches.includes(s)) swatches.push(s);
-      setPalette({ ...palette, swatches });
+      const dropped: string[] = [];
+      for (const s of palette.swatches) {
+        if (swatches.includes(s)) continue;
+        if (known.get(normHex(current(s)) ?? "") === s) swatches.push(s);
+        else dropped.push(s.name);
+      }
+      setPalette({ ...palette, swatches: uniqueNames(swatches) });
       setPending({});
-      return { ok: true, message: found.length ? `Found ${found.length} colours. Name them, then change any of them.` : "No colours found." };
+      return {
+        ok: true,
+        message: found.length ? `Found ${found.length} colours. Name them, then change any of them.` : "No colours found.",
+        notes: dropped.length ? [`Dropped ${dropped.join(", ")}: the same colour as another swatch, so the deck can't tell them apart.`] : [],
+      };
     });
 
   const apply = () =>
     run(async () => {
       const map = new Map<string, string>();
-      for (const s of palette.swatches) {
+      palette.swatches.forEach((s, i) => {
         const from = normHex(current(s));
-        const to = normHex(pending[s.name]);
+        const to = normHex(pending[i]);
         if (from && to && from !== to) map.set(from, to);
-      }
+      });
+      // exact matching can't tell two swatches apart once they share a colour: say so
+      const merges = mergesWith(palette.swatches.map(current), palette.swatches.map((_s, i) => pending[i]));
       const r = await replaceColours(map, "deck");
       if (r.ok) {
         setPalette({
           ...palette,
-          swatches: palette.swatches.map((s) => {
-            const to = normHex(pending[s.name]);
+          swatches: palette.swatches.map((s, i) => {
+            const to = normHex(pending[i]);
             if (!to) return s;
             return palette.mode === "day" ? { ...s, day: to } : { ...s, night: to };
           }),
         });
         setPending({});
       }
-      return r;
+      if (!r.ok || merges.length === 0) return r;
+      return { ...r, notes: [...merges.slice(0, 6).map(([a, b, c]) => `${palette.swatches[a].name} and ${palette.swatches[b].name} are now both ${c}. From here they change together; Undo now if that isn't wanted.`), ...(r.notes ?? [])] };
     });
 
   const flip = (to: "night" | "day") =>
     run(async () => {
-      if (to === palette.mode) return { ok: true, message: `Already ${to}.` };
+      // the mode is stored in this browser; read the deck itself so another browser can't double-switch it
+      const inDeck = await deckMode(palette);
+      if (inDeck === "mixed") return { ok: false, message: "This deck uses both night-only and day-only colours, so switching would mix them further. Fix those colours by hand first (Look for colours again shows them)." };
+      const now = inDeck ?? palette.mode;
+      if (now !== palette.mode) setPalette({ ...palette, mode: now });
+      if (to === now) return { ok: true, message: `The deck is already ${to}.` };
       const missing = palette.swatches.filter((s) => !s.day).length;
       if (missing === palette.swatches.length) return { ok: false, message: "Give the swatches day colours first (or press Suggest day colours)." };
       const r = await switchMode(palette, switchMap(palette, to), to);
       if (r.ok) setPalette({ ...palette, mode: to });
+      else if (now !== palette.mode) setPalette({ ...palette, mode: now });
       return missing ? { ...r, notes: [...(r.notes ?? []), `${missing} ${missing === 1 ? "swatch has" : "swatches have"} no day colour, so ${missing === 1 ? "it stays" : "they stay"} the same.`] } : r;
     });
 
@@ -159,7 +198,7 @@ export const DeckPanel = ({ busy, run }: Props) => {
           {palette.swatches.map((s, i) => (
             <Rows spacing="1u" key={`${i}-${s.night}`}>
               <TextInput value={s.name} onChange={(v) => rename(i, v)} />
-              <FormField label={palette.mode === "day" ? "Day colour (in use)" : "Colour (in use)"} control={() => <ColorSelector color={pending[s.name] ?? current(s)} onChange={(c) => setPending({ ...pending, [s.name]: c })} />} />
+              <FormField label={palette.mode === "day" ? "Day colour (in use)" : "Colour (in use)"} control={() => <ColorSelector color={pending[i] ?? current(s)} onChange={(c) => setPending({ ...pending, [i]: c })} />} />
               {palette.mode === "night" && <FormField label="Day version" control={() => <ColorSelector color={s.day ?? suggestDay(s.night)} onChange={(c) => setDay(i, c)} />} />}
             </Rows>
           ))}
@@ -177,7 +216,7 @@ export const DeckPanel = ({ busy, run }: Props) => {
       {(["title", "subtitle", "client", "version", "date", "footer"] as const).map((f) => (
         <FormField key={f} label={f[0].toUpperCase() + f.slice(1)} control={() => <TextInput value={details.values[f] ?? ""} onChange={(v) => setDetails({ ...details, values: { ...details.values, [f]: v } })} />} />
       ))}
-      <FormField label="Numbering starts on page" description="Pages before it get no number; that page shows 01." control={() => <NumberInput defaultValue={details.firstNumbered} min={1} max={500} onChangeComplete={(v) => v !== undefined && setDetails({ ...details, firstNumbered: v })} />} />
+      <FormField label="Numbering starts on page" description="Pages before it get no number; that page shows 01." control={() => <NumberInput key={`first-${detailsLoaded}`} defaultValue={details.firstNumbered} min={1} max={500} onChangeComplete={(v) => v !== undefined && setDetails({ ...details, firstNumbered: v })} />} />
       <Checkbox label="Two-digit numbers (07 / 20)" checked={details.pad} onChange={(_, v) => setDetails({ ...details, pad: v })} />
       <Button variant="primary" stretch loading={busy} onClick={() => run(() => applyDetails(details))}>
         Update details on every page
@@ -185,7 +224,7 @@ export const DeckPanel = ({ busy, run }: Props) => {
 
       <Title size="xsmall">Parent page</Title>
       <Text size="small">Put the repeating things (logo, footer, page number, frame) on one page, then push them to other pages. Next push replaces the copies. A copy you moved by hand is left alone.</Text>
-      <FormField label="Parent page" control={() => <NumberInput defaultValue={parent.parent} min={1} max={500} onChangeComplete={(v) => v !== undefined && setParent({ ...parent, parent: v })} />} />
+      <FormField label="Parent page" control={() => <NumberInput key={`parent-${parentLoaded}`} defaultValue={parent.parent} min={1} max={500} onChangeComplete={(v) => v !== undefined && setParent({ ...parent, parent: v })} />} />
       <FormField label="Push to pages" description="Like 2-20, or 3, 5, 9-12" control={() => <TextInput value={parent.targets} onChange={(v) => setParent({ ...parent, targets: v })} placeholder="2-20" />} />
       <Checkbox label="Put the copies on top (else at the back)" checked={parent.onTop} onChange={(_, v) => setParent({ ...parent, onTop: v })} />
       <Checkbox label="Fill deck details in the copies" checked={withDetails} onChange={(_, v) => setWithDetails(v)} />

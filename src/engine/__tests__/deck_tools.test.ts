@@ -18,8 +18,8 @@ describe("tabs and dot leaders", () => {
     const r = layoutTabs({ text, width: 600, font, leader: "dots", kind: "index" }, m);
     expect(r.columns).toBe(2);
     expect(stripTabs(r.text)).toBe(text);
-    const widths = r.text.split("\n").map((row) => m.width(row.replace(/⁢/g, ""), font));
-    for (const w of widths) expect(Math.abs(w - widths[0])).toBeLessThanOrEqual(m.width(" ", font) + 0.01);
+    const widths = r.text.split("\n").map((row) => m.width(row.replace(/\u2062/g, ""), font));
+    for (const w of widths) expect(Math.abs(w - widths[0])).toBeLessThanOrEqual(m.width("\u200A", font) + 0.01);
     expect(r.text).toMatch(/\./);
   });
   test("re-running on laid text gives the same result", () => {
@@ -31,8 +31,8 @@ describe("tabs and dot leaders", () => {
   test("tables right-align number columns", () => {
     const r = layoutTabs({ text: "Item\tCost\nCrew\t120,000\nFood\t900", width: 600, font, leader: "none", kind: "table" }, m);
     const rows = r.text.split("\n");
-    const ends = rows.slice(1).map((row) => m.width(row.replace(/⁢/g, ""), font));
-    expect(Math.abs(ends[0] - ends[1])).toBeLessThanOrEqual(m.width(" ", font) + 0.01);
+    const ends = rows.slice(1).map((row) => m.width(row.replace(/\u2062/g, ""), font));
+    expect(Math.abs(ends[0] - ends[1])).toBeLessThanOrEqual(m.width("\u200A", font) + 0.01);
     expect([...r.text.matchAll(TAB_RE)].length).toBe(3);
   });
   test("too-wide rows warn instead of overlapping", () => {
