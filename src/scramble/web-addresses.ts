@@ -83,8 +83,8 @@ function readLabel(tokens: readonly Token[], start: number): number {
 }
 
 // Labels joined by single dots, ending in a word of two or more letters: "pitch.dog", "mail.north-star.co.uk".
-function readDomain(tokens: readonly Token[], start: number): Array<[number, number]> | undefined {
-  const labels: Array<[number, number]> = [];
+function readDomain(tokens: readonly Token[], start: number): [number, number][] | undefined {
+  const labels: [number, number][] = [];
   let position = start;
   for (;;) {
     const end = readLabel(tokens, position);

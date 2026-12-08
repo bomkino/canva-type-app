@@ -3,6 +3,7 @@
 // typed, lines fit their slots, nothing is lost between columns, and a Canva
 // range edited in place ends up identical after Original.
 
+import { findSubject, renderFeather, DEFAULT_FEATHER } from "../feather";
 import type { FontSpec, Measurer } from "../measure";
 import { breakParagraph } from "../breaker";
 import { flowText, type Side } from "../flow";
@@ -161,11 +162,9 @@ test("breaker: words are never lost or reordered", () => {
     let out = "";
     lines.forEach((l, i) => {
       out += l.text;
-      if (i + 1 < lines.length) {
-        const between = par.slice(l.end, lines[i + 1].start);
-        expect(between.trim()).toBe("");
-        out += between;
-      }
+      const between = i + 1 < lines.length ? par.slice(l.end, lines[i + 1].start) : "";
+      expect(between.trim()).toBe("");
+      out += between;
     });
     expect(out).toBe(par.slice(lines[0]?.start ?? 0, lines[lines.length - 1]?.end ?? 0));
     expect(out.replace(/\s+/g, " ").trim()).toBe(par.replace(/\s+/g, " ").trim());
@@ -227,13 +226,12 @@ test("gradients: every kind renders finite pixels in range", () => {
         64,
         36,
       );
-      for (let i = 0; i < px.length; i++) if (!Number.isFinite(px[i]) || px[i] < 0 || px[i] > 255) throw new Error(`${kind} bad pixel`);
+      for (const v of px) if (!Number.isFinite(v) || v < 0 || v > 255) throw new Error(`${kind} bad pixel`);
     }
 });
 void WJ;
 
 test("stand out: fade is solid at the text edge, clear over the subject, finite everywhere", () => {
-  const { findSubject, renderFeather, DEFAULT_FEATHER } = require("../feather");
   // a fake photo: dark room with a skin-toned face on the right
   const w = 96, h = 64;
   const d = new Uint8ClampedArray(w * h * 4);
@@ -249,5 +247,5 @@ test("stand out: fade is solid at the text edge, clear over the subject, finite 
   const a = (x: number, y: number) => px[(y * 200 + x) * 4 + 3];
   expect(a(2, 66)).toBeGreaterThan(245); // text side: solid
   expect(a(146, 58)).toBeLessThan(40); // face: clear
-  for (let i = 0; i < px.length; i++) if (!Number.isFinite(px[i])) throw new Error("bad pixel");
+  for (const v of px) if (!Number.isFinite(v)) throw new Error("bad pixel");
 });

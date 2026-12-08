@@ -18,6 +18,7 @@ import {
   Title,
 } from "@canva/app-ui-kit";
 import { requestOpenExternalUrl } from "@canva/platform";
+import { useIntl } from "react-intl";
 import { useEffect, useState } from "react";
 import type { FlowSettings, Report } from "../../canva/actions";
 import type { DetailSettings, FoundColour, ParentSettings, ScrambleSettings, Snapshot } from "../../canva/deck";
@@ -90,6 +91,7 @@ async function deckMode(p: Palette): Promise<"night" | "day" | "mixed" | undefin
 // ---------------- DECK TAB ----------------
 
 export const DeckPanel = ({ busy, run }: Props) => {
+  const intl = useIntl();
   const key = useDesignKey();
   const [palette, setPalette] = usePerDesign<Palette>("palette", key, EMPTY_PALETTE);
   // new colours not yet applied, by the swatch's place in the list (names can repeat and change)
@@ -174,23 +176,23 @@ export const DeckPanel = ({ busy, run }: Props) => {
 
   return (
     <Rows spacing="2u">
-      <Title size="xsmall">Colours</Title>
-      <Text size="small">Name the deck's colours. Change a swatch and every use of that exact colour changes, on every page. Pictures keep theirs.</Text>
+      <Title size="xsmall">{intl.formatMessage({ defaultMessage: "Colours", description: "Section heading in the app panel" })}</Title>
+      <Text size="small">{intl.formatMessage({ defaultMessage: "Name the deck''s colours. Change a swatch and every use of that exact colour changes, on every page. Pictures keep theirs.", description: "Help text in the app panel" })}</Text>
       <Button variant="secondary" stretch loading={busy} onClick={find}>
-        {palette.swatches.length ? "Look for colours again" : "Find this deck's colours"}
+        {palette.swatches.length ? intl.formatMessage({ defaultMessage: "Look for colours again", description: "Text in a Button in the app panel" }) : intl.formatMessage({ defaultMessage: "Find this deck''s colours", description: "Text in a Button in the app panel" })}
       </Button>
       {palette.swatches.length > 0 && (
         <>
           <FormField
-            label="Deck mode"
-            description="Each swatch can have a day version. Switching swaps every night colour for its day colour (and back)."
+            label={intl.formatMessage({ defaultMessage: "Deck mode", description: "Label of a setting in the app panel" })}
+            description={intl.formatMessage({ defaultMessage: "Each swatch can have a day version. Switching swaps every night colour for its day colour (and back).", description: "Help text under a setting in the app panel" })}
             control={() => (
               <SegmentedControl
                 value={palette.mode}
                 onChange={(v) => void flip(v as "night" | "day")}
                 options={[
-                  { value: "night", label: "Night" },
-                  { value: "day", label: "Day" },
+                  { value: "night", label: intl.formatMessage({ defaultMessage: "Night", description: "Option name in the app panel" }) },
+                  { value: "day", label: intl.formatMessage({ defaultMessage: "Day", description: "Option name in the app panel" }) },
                 ]}
               />
             )}
@@ -198,39 +200,31 @@ export const DeckPanel = ({ busy, run }: Props) => {
           {palette.swatches.map((s, i) => (
             <Rows spacing="1u" key={`${i}-${s.night}`}>
               <TextInput value={s.name} onChange={(v) => rename(i, v)} />
-              <FormField label={palette.mode === "day" ? "Day colour (in use)" : "Colour (in use)"} control={() => <ColorSelector color={pending[i] ?? current(s)} onChange={(c) => setPending({ ...pending, [i]: c })} />} />
-              {palette.mode === "night" && <FormField label="Day version" control={() => <ColorSelector color={s.day ?? suggestDay(s.night)} onChange={(c) => setDay(i, c)} />} />}
+              <FormField label={palette.mode === "day" ? intl.formatMessage({ defaultMessage: "Day colour (in use)", description: "Label of a setting in the app panel" }) : intl.formatMessage({ defaultMessage: "Colour (in use)", description: "Label of a setting in the app panel" })} control={() => <ColorSelector color={pending[i] ?? current(s)} onChange={(c) => setPending({ ...pending, [i]: c })} />} />
+              {palette.mode === "night" && <FormField label={intl.formatMessage({ defaultMessage: "Day version", description: "Label of a setting in the app panel" })} control={() => <ColorSelector color={s.day ?? suggestDay(s.night)} onChange={(c) => setDay(i, c)} />} />}
             </Rows>
           ))}
-          <Button variant="primary" stretch loading={busy} disabled={!dirty} onClick={apply}>
-            Apply colour changes
-          </Button>
-          <Button variant="tertiary" stretch disabled={busy} onClick={() => setPalette({ ...palette, swatches: palette.swatches.map((s) => ({ ...s, day: s.day ?? suggestDay(s.night) })) })}>
-            Suggest day colours
-          </Button>
+          <Button variant="primary" stretch loading={busy} disabled={!dirty} onClick={apply}>{intl.formatMessage({ defaultMessage: "Apply colour changes", description: "Button label in the app panel" })}</Button>
+          <Button variant="tertiary" stretch disabled={busy} onClick={() => setPalette({ ...palette, swatches: palette.swatches.map((s) => ({ ...s, day: s.day ?? suggestDay(s.night) })) })}>{intl.formatMessage({ defaultMessage: "Suggest day colours", description: "Button label in the app panel" })}</Button>
         </>
       )}
 
-      <Title size="xsmall">Deck details</Title>
-      <Text size="small">Type {"{title}"}, {"{version}"}, {"{date}"}, {"{footer}"}, {"{client}"} or {"{page} / {pages}"} into any text. Fill them in here once; Update changes them on every page.</Text>
+      <Title size="xsmall">{intl.formatMessage({ defaultMessage: "Deck details", description: "Section heading in the app panel" })}</Title>
+      <Text size="small">{intl.formatMessage({ defaultMessage: "Type '{'title'}', '{'version'}', '{'date'}', '{'footer'}', '{'client'}'or '{'page'}' / '{'pages'}'into any text. Fill them in here once; Update changes them on every page.", description: "Help text in the app panel" })}</Text>
       {(["title", "subtitle", "client", "version", "date", "footer"] as const).map((f) => (
         <FormField key={f} label={f[0].toUpperCase() + f.slice(1)} control={() => <TextInput value={details.values[f] ?? ""} onChange={(v) => setDetails({ ...details, values: { ...details.values, [f]: v } })} />} />
       ))}
-      <FormField label="Numbering starts on page" description="Pages before it get no number; that page shows 01." control={() => <NumberInput key={`first-${detailsLoaded}`} defaultValue={details.firstNumbered} min={1} max={500} onChangeComplete={(v) => v !== undefined && setDetails({ ...details, firstNumbered: v })} />} />
-      <Checkbox label="Two-digit numbers (07 / 20)" checked={details.pad} onChange={(_, v) => setDetails({ ...details, pad: v })} />
-      <Button variant="primary" stretch loading={busy} onClick={() => run(() => applyDetails(details))}>
-        Update details on every page
-      </Button>
+      <FormField label={intl.formatMessage({ defaultMessage: "Numbering starts on page", description: "Label of a setting in the app panel" })} description={intl.formatMessage({ defaultMessage: "Pages before it get no number; that page shows 01.", description: "Help text under a setting in the app panel" })} control={() => <NumberInput key={`first-${detailsLoaded}`} defaultValue={details.firstNumbered} min={1} max={500} onChangeComplete={(v) => v !== undefined && setDetails({ ...details, firstNumbered: v })} />} />
+      <Checkbox label={intl.formatMessage({ defaultMessage: "Two-digit numbers (07 / 20)", description: "Label of a checkbox in the app panel" })} checked={details.pad} onChange={(_, v) => setDetails({ ...details, pad: v })} />
+      <Button variant="primary" stretch loading={busy} onClick={() => run(() => applyDetails(details))}>{intl.formatMessage({ defaultMessage: "Update details on every page", description: "Button label in the app panel" })}</Button>
 
-      <Title size="xsmall">Parent page</Title>
-      <Text size="small">Put the repeating things (logo, footer, page number, frame) on one page, then push them to other pages. Next push replaces the copies. A copy you moved by hand is left alone.</Text>
-      <FormField label="Parent page" control={() => <NumberInput key={`parent-${parentLoaded}`} defaultValue={parent.parent} min={1} max={500} onChangeComplete={(v) => v !== undefined && setParent({ ...parent, parent: v })} />} />
-      <FormField label="Push to pages" description="Like 2-20, or 3, 5, 9-12" control={() => <TextInput value={parent.targets} onChange={(v) => setParent({ ...parent, targets: v })} placeholder="2-20" />} />
-      <Checkbox label="Put the copies on top (else at the back)" checked={parent.onTop} onChange={(_, v) => setParent({ ...parent, onTop: v })} />
-      <Checkbox label="Fill deck details in the copies" checked={withDetails} onChange={(_, v) => setWithDetails(v)} />
-      <Button variant="primary" stretch loading={busy} disabled={!parent.targets.trim()} onClick={() => run(() => pushParent(parent, withDetails ? details : undefined))}>
-        Push parent to pages
-      </Button>
+      <Title size="xsmall">{intl.formatMessage({ defaultMessage: "Parent page", description: "Section heading in the app panel" })}</Title>
+      <Text size="small">{intl.formatMessage({ defaultMessage: "Put the repeating things (logo, footer, page number, frame) on one page, then push them to other pages. Next push replaces the copies. A copy you moved by hand is left alone.", description: "Help text in the app panel" })}</Text>
+      <FormField label={intl.formatMessage({ defaultMessage: "Parent page", description: "Label of a setting in the app panel" })} control={() => <NumberInput key={`parent-${parentLoaded}`} defaultValue={parent.parent} min={1} max={500} onChangeComplete={(v) => v !== undefined && setParent({ ...parent, parent: v })} />} />
+      <FormField label={intl.formatMessage({ defaultMessage: "Push to pages", description: "Label of a setting in the app panel" })} description={intl.formatMessage({ defaultMessage: "Like 2-20, or 3, 5, 9-12", description: "Help text under a setting in the app panel" })} control={() => <TextInput value={parent.targets} onChange={(v) => setParent({ ...parent, targets: v })} placeholder={intl.formatMessage({ defaultMessage: "2-20", description: "Example text shown in an empty input" })} />} />
+      <Checkbox label={intl.formatMessage({ defaultMessage: "Put the copies on top (else at the back)", description: "Label of a checkbox in the app panel" })} checked={parent.onTop} onChange={(_, v) => setParent({ ...parent, onTop: v })} />
+      <Checkbox label={intl.formatMessage({ defaultMessage: "Fill deck details in the copies", description: "Label of a checkbox in the app panel" })} checked={withDetails} onChange={(_, v) => setWithDetails(v)} />
+      <Button variant="primary" stretch loading={busy} disabled={!parent.targets.trim()} onClick={() => run(() => pushParent(parent, withDetails ? details : undefined))}>{intl.formatMessage({ defaultMessage: "Push parent to pages", description: "Button label in the app panel" })}</Button>
     </Rows>
   );
 };
@@ -238,35 +232,30 @@ export const DeckPanel = ({ busy, run }: Props) => {
 // ---------------- TABS AND TABLES (inside Fit) ----------------
 
 export const IndexSection = ({ busy, run, plain }: Props) => {
+  const intl = useIntl();
   const [leader, setLeader] = useState<Leader>("dots");
   const [csv, setCsv] = useState("");
   return (
     <Rows spacing="2u">
-      <Title size="xsmall">Index and tables</Title>
-      <Text size="small">For contents pages: type each line as title, Tab, page number. Line up sets the numbers flush right with dot leaders. Press again after edits.</Text>
+      <Title size="xsmall">{intl.formatMessage({ defaultMessage: "Index and tables", description: "Section heading in the app panel" })}</Title>
+      <Text size="small">{intl.formatMessage({ defaultMessage: "For contents pages: type each line as title, Tab, page number. Line up sets the numbers flush right with dot leaders. Press again after edits.", description: "Help text in the app panel" })}</Text>
       <FormField
-        label="Leader"
+        label={intl.formatMessage({ defaultMessage: "Leader", description: "Label of a setting in the app panel" })}
         control={() => (
           <SegmentedControl
             value={leader}
             onChange={(v) => setLeader(v as Leader)}
             options={[
-              { value: "dots", label: "Dots . . ." },
-              { value: "none", label: "Space" },
+              { value: "dots", label: intl.formatMessage({ defaultMessage: "Dots . . .", description: "Option name in the app panel" }) },
+              { value: "none", label: intl.formatMessage({ defaultMessage: "Space", description: "Option name in the app panel" }) },
             ]}
           />
         )}
       />
-      <Button variant="primary" stretch loading={busy} disabled={!plain} onClick={() => run(() => setTabs(plain, leader, "index"))}>
-        Line up index
-      </Button>
-      <Button variant="secondary" stretch disabled={!plain || busy} onClick={() => run(() => setTabs(plain, "none", "table"))}>
-        Line up as a table
-      </Button>
-      <FormField label="Or paste a table (from a spreadsheet, or CSV)" control={() => <MultilineInput value={csv} onChange={setCsv} minRows={3} placeholder={"Item,Cost\nCrew,120000\nLocations,45000"} />} />
-      <Button variant="secondary" stretch disabled={!csv.trim() || busy} onClick={() => run(() => placeTable(csv, "none"))}>
-        Place table on this page
-      </Button>
+      <Button variant="primary" stretch loading={busy} disabled={!plain} onClick={() => run(() => setTabs(plain, leader, "index"))}>{intl.formatMessage({ defaultMessage: "Line up index", description: "Button label in the app panel" })}</Button>
+      <Button variant="secondary" stretch disabled={!plain || busy} onClick={() => run(() => setTabs(plain, "none", "table"))}>{intl.formatMessage({ defaultMessage: "Line up as a table", description: "Button label in the app panel" })}</Button>
+      <FormField label={intl.formatMessage({ defaultMessage: "Or paste a table (from a spreadsheet, or CSV)", description: "Label of a setting in the app panel" })} control={() => <MultilineInput value={csv} onChange={setCsv} minRows={3} placeholder={intl.formatMessage({ defaultMessage: "Item,Cost\nCrew,120000\nLocations,45000", description: "Example text shown in an empty input" })} />} />
+      <Button variant="secondary" stretch disabled={!csv.trim() || busy} onClick={() => run(() => placeTable(csv, "none"))}>{intl.formatMessage({ defaultMessage: "Place table on this page", description: "Button label in the app panel" })}</Button>
     </Rows>
   );
 };
@@ -274,6 +263,7 @@ export const IndexSection = ({ busy, run, plain }: Props) => {
 // ---------------- COPY TAB ----------------
 
 export const CopyPanel = ({ busy, run, flow }: Props) => {
+  const intl = useIntl();
   const key = useDesignKey();
   const [story, setStory] = useState("");
   const [scr, setScr] = useState<ScrambleSettings>({ seed: "", keep: "", numbers: false });
@@ -286,74 +276,62 @@ export const CopyPanel = ({ busy, run, flow }: Props) => {
 
   return (
     <Rows spacing="2u">
-      <Title size="xsmall">Story view</Title>
-      <Text size="small">All the deck's words in one place, slide by slide. Edit here (or in a doc), paste back, press Copy In. It checks every line first and changes nothing unless the whole thing matches the deck.</Text>
+      <Title size="xsmall">{intl.formatMessage({ defaultMessage: "Story view", description: "Section heading in the app panel" })}</Title>
+      <Text size="small">{intl.formatMessage({ defaultMessage: "All the deck''s words in one place, slide by slide. Edit here (or in a doc), paste back, press Copy In. It checks every line first and changes nothing unless the whole thing matches the deck.", description: "Help text in the app panel" })}</Text>
       <Button variant="secondary" stretch loading={busy} onClick={() => run(async () => {
         const r = await exportCopy();
         setStory(r.text);
         return { ok: true, message: `${r.boxes} text boxes, in reading order.` };
-      })}>
-        Get the deck's copy
-      </Button>
-      <MultilineInput value={story} onChange={setStory} minRows={8} maxRows={20} placeholder={"=== Slide 01 ===\nTITLE: The title\nBODY: First line\n  continues here"} />
-      <Button variant="primary" stretch loading={busy} disabled={!story.trim()} onClick={() => run(() => importCopy(story, flow))}>
-        Copy In
-      </Button>
+      })}>{intl.formatMessage({ defaultMessage: "Get the deck''s copy", description: "Button label in the app panel" })}</Button>
+      <MultilineInput value={story} onChange={setStory} minRows={8} maxRows={20} placeholder={intl.formatMessage({ defaultMessage: "=== Slide 01 ===\nTITLE: The title\nBODY: First line\n  continues here", description: "Example text shown in an empty input" })} />
+      <Button variant="primary" stretch loading={busy} disabled={!story.trim()} onClick={() => run(() => importCopy(story, flow))}>{intl.formatMessage({ defaultMessage: "Copy In", description: "Button label in the app panel" })}</Button>
       <Accordion>
-        <AccordionItem title="The format">
-          <Text size="small">Each slide starts with === Slide 04 ===. Each box is a line LABEL: text, where the label is DISPLAY, TITLE, HEADING, BODY or SMALL (BODY 2 for the second body box). A new paragraph in the same box goes on its own line, indented two spaces. Copy In never adds or removes boxes; it only changes words.</Text>
+        <AccordionItem title={intl.formatMessage({ defaultMessage: "The format", description: "Heading of a collapsible section in the app panel" })}>
+          <Text size="small">{intl.formatMessage({ defaultMessage: "Each slide starts with === Slide 04 ===. Each box is a line LABEL: text, where the label is DISPLAY, TITLE, HEADING, BODY or SMALL (BODY 2 for the second body box). A new paragraph in the same box goes on its own line, indented two spaces. Copy In never adds or removes boxes; it only changes words.", description: "Help text in the app panel" })}</Text>
         </AccordionItem>
       </Accordion>
 
-      <Title size="xsmall">Text Scramble</Title>
-      <Text size="small">Swap every word for an invented word of the same length and shape, keeping all styling. For sharing a layout without its words. Use it on a copy of the deck.</Text>
-      <Checkbox label="I'm working on a copy of the deck" checked={onCopy} onChange={(_, v) => setOnCopy(v)} />
-      <FormField label="Words to keep (one per line)" control={() => <MultilineInput value={scr.keep} onChange={(v) => setScr({ ...scr, keep: v })} minRows={2} placeholder={"Logline\nEpisode"} />} />
-      <Checkbox label="Scramble numbers too" checked={scr.numbers} onChange={(_, v) => setScr({ ...scr, numbers: v })} />
-      <FormField label="Seed (same seed, same words)" control={() => <TextInput value={scr.seed} onChange={(v) => setScr({ ...scr, seed: v })} placeholder="any word" />} />
+      <Title size="xsmall">{intl.formatMessage({ defaultMessage: "Text Scramble", description: "Section heading in the app panel" })}</Title>
+      <Text size="small">{intl.formatMessage({ defaultMessage: "Swap every word for an invented word of the same length and shape, keeping all styling. For sharing a layout without its words. Use it on a copy of the deck.", description: "Help text in the app panel" })}</Text>
+      <Checkbox label={intl.formatMessage({ defaultMessage: "I''m working on a copy of the deck", description: "Label of a checkbox in the app panel" })} checked={onCopy} onChange={(_, v) => setOnCopy(v)} />
+      <FormField label={intl.formatMessage({ defaultMessage: "Words to keep (one per line)", description: "Label of a setting in the app panel" })} control={() => <MultilineInput value={scr.keep} onChange={(v) => setScr({ ...scr, keep: v })} minRows={2} placeholder={intl.formatMessage({ defaultMessage: "Logline\nEpisode", description: "Example text shown in an empty input" })} />} />
+      <Checkbox label={intl.formatMessage({ defaultMessage: "Scramble numbers too", description: "Label of a checkbox in the app panel" })} checked={scr.numbers} onChange={(_, v) => setScr({ ...scr, numbers: v })} />
+      <FormField label={intl.formatMessage({ defaultMessage: "Seed (same seed, same words)", description: "Label of a setting in the app panel" })} control={() => <TextInput value={scr.seed} onChange={(v) => setScr({ ...scr, seed: v })} placeholder={intl.formatMessage({ defaultMessage: "any word", description: "Example text shown in an empty input" })} />} />
       <SegmentedControl
         value={scope}
         onChange={(v) => setScope(v as "page" | "deck")}
         options={[
-          { value: "page", label: "This page" },
-          { value: "deck", label: "Whole deck" },
+          { value: "page", label: intl.formatMessage({ defaultMessage: "This page", description: "Option name in the app panel" }) },
+          { value: "deck", label: intl.formatMessage({ defaultMessage: "Whole deck", description: "Option name in the app panel" }) },
         ]}
       />
-      <Button variant="primary" stretch loading={busy} disabled={!onCopy} onClick={() => run(() => scrambleDeck(scope, scr, flow))}>
-        Scramble
-      </Button>
+      <Button variant="primary" stretch loading={busy} disabled={!onCopy} onClick={() => run(() => scrambleDeck(scope, scr, flow))}>{intl.formatMessage({ defaultMessage: "Scramble", description: "Button label in the app panel" })}</Button>
 
-      <Title size="xsmall">Handover</Title>
-      <Text size="small">A sheet for whoever gets the deck: fonts, colours, all the copy, and what changed since you last marked it sent.</Text>
+      <Title size="xsmall">{intl.formatMessage({ defaultMessage: "Handover", description: "Section heading in the app panel" })}</Title>
+      <Text size="small">{intl.formatMessage({ defaultMessage: "A sheet for whoever gets the deck: fonts, colours, all the copy, and what changed since you last marked it sent.", description: "Help text in the app panel" })}</Text>
       <Button variant="secondary" stretch loading={busy} onClick={() => run(async () => {
         const n = await handoverNotes(palette.swatches.length ? palette : undefined, last);
         setNotes(n);
         return { ok: true, message: "Handover notes ready below. Select all and copy." };
-      })}>
-        Make handover notes
-      </Button>
+      })}>{intl.formatMessage({ defaultMessage: "Make handover notes", description: "Button label in the app panel" })}</Button>
       {notes && <MultilineInput value={notes.text} onChange={() => undefined} minRows={8} maxRows={20} />}
       {notes && (
         <Button variant="tertiary" stretch disabled={busy} onClick={() => {
           setLast({ at: new Date().toISOString().slice(0, 16).replace("T", " "), copy: notes.copy });
           void run(async () => ({ ok: true, message: "Marked as sent. Next time, the notes list what changed since now." }));
-        }}>
-          Mark this version as sent
-        </Button>
+        }}>{intl.formatMessage({ defaultMessage: "Mark this version as sent", description: "Button label in the app panel" })}</Button>
       )}
       <Button variant="secondary" stretch loading={busy} onClick={() => run(async () => {
         const r = await exportDeck();
         setUrls(r.urls);
         return { ok: r.ok, message: r.message };
-      })}>
-        Export PDF and PowerPoint
-      </Button>
+      })}>{intl.formatMessage({ defaultMessage: "Export PDF and PowerPoint", description: "Button label in the app panel" })}</Button>
       {urls.map((u, i) => (
         <Button key={u} variant="tertiary" stretch onClick={() => void requestOpenExternalUrl({ url: u })}>
-          {`Download file ${i + 1}`}
+          {intl.formatMessage({ defaultMessage: "Download file {value}", description: "Text in a Button in the app panel" }, { value: i + 1 })}
         </Button>
       ))}
-      <Text size="small" tone="tertiary">Old-style (lowercase) numbers come from font copies, not the app: see the fonts folder in the project.</Text>
+      <Text size="small" tone="tertiary">{intl.formatMessage({ defaultMessage: "Old-style (lowercase) numbers come from font copies, not the app: see the fonts folder in the project.", description: "Help text in the app panel" })}</Text>
     </Rows>
   );
 };
