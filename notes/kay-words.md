@@ -1,0 +1,13 @@
+# Canva Type App: Kay's words
+
+*The studio's messages, word for word, dated, oldest first. Em, Jen and Kay often write as one, so "Kay" here means the studio. Paste each one as it arrives, including the ones that come in while you're busy, and mark a client's relayed words as theirs. In a Claude Code Project the coordinator passes them on word for word, and the thread that receives them saves them here. The studio's own words win over any summary of them.*
+
+*This repo is public: a line that names a private project or client is left out and marked […].*
+
+## 2026-12-09 15:19
+
+> Three. Canva Type App. 
+>
+> This is open source too. CC0.
+>
+> These are free tools for Canva. […]
