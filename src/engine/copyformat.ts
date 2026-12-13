@@ -19,10 +19,19 @@ export type CopyBox = { slide: number; label: RoleLabel; n: number; text: string
 const key = (b: { slide: number; label: string; n: number }) => `${b.slide}|${b.label}|${b.n}`;
 export const labelOf = (b: { label: RoleLabel; n: number }) => (b.n > 1 ? `${b.label} ${b.n}` : b.label);
 
+function groupSlides(boxes: CopyBox[]) {
+  const bySlide = new Map<number, CopyBox[]>();
+  for (const b of boxes) {
+    const group = bySlide.get(b.slide);
+    if (group) group.push(b);
+    else bySlide.set(b.slide, [b]);
+  }
+  return bySlide;
+}
+
 /** Story view: every box's words in the strict format. */
 export function writeCopy(boxes: CopyBox[]): string {
-  const bySlide = new Map<number, CopyBox[]>();
-  for (const b of boxes) bySlide.set(b.slide, [...(bySlide.get(b.slide) ?? []), b]);
+  const bySlide = groupSlides(boxes);
   const out: string[] = [];
   for (const slide of [...bySlide.keys()].sort((a, b) => a - b)) {
     if (out.length) out.push("");
@@ -112,24 +121,44 @@ export function readCopy(src: string): { boxes: CopyBox[]; problems: CopyProblem
  * Match the file to the deck, slide by slide. Slides not in the file are left
  * alone; on a slide that is in the file, every box must be named exactly once.
  */
-export function matchCopy(file: CopyBox[], deck: CopyBox[]): { changes: { box: CopyBox; text: string }[]; problems: string[] } {
+export function matchCopy(
+  file: CopyBox[],
+  deck: CopyBox[],
+): { changes: { box: CopyBox; text: string }[]; problems: string[] } {
   const problems: string[] = [];
   const changes: { box: CopyBox; text: string }[] = [];
+  // The parser has already rejected duplicate keys. Most full exports stay
+  // in order. Check every identity before using this allocation-light path.
+  if (
+    file.length === deck.length &&
+    file.every((b, i) => {
+      const d = deck[i];
+      return d.slide === b.slide && d.label === b.label && d.n === b.n;
+    })
+  ) {
+    for (let i = 0; i < file.length; i++) {
+      if (deck[i].text !== file[i].text) changes.push({ box: deck[i], text: file[i].text });
+    }
+    return { changes, problems };
+  }
   const slides = new Set(file.map((b) => b.slide));
-  const deckKeys = new Map(deck.map((b) => [key(b), b]));
+  const bySlide = groupSlides(deck);
+  const deckKeys = new Map<string, CopyBox>();
+  for (const b of deck) deckKeys.set(key(b), b);
   const fileKeys = new Set(file.map(key));
   for (const s of [...slides].sort((a, b) => a - b)) {
-    const onDeck = deck.filter((b) => b.slide === s);
+    const onDeck = bySlide.get(s) ?? [];
     if (onDeck.length === 0) {
       problems.push(`Slide ${s}: the deck has no slide ${s} with text (or no text boxes on it).`);
       continue;
     }
-    for (const d of onDeck) if (!fileKeys.has(key(d))) problems.push(`Slide ${s}: the file is missing ${labelOf(d)} (the deck has it).`);
+    for (const d of onDeck)
+      if (!fileKeys.has(key(d))) problems.push(`Slide ${s}: the file is missing ${labelOf(d)} (the deck has it).`);
   }
   for (const f of file) {
     const d = deckKeys.get(key(f));
     if (!d) {
-      if (deck.some((b) => b.slide === f.slide)) problems.push(`Slide ${f.slide}: the deck has no ${labelOf(f)} box.`);
+      if (bySlide.has(f.slide)) problems.push(`Slide ${f.slide}: the deck has no ${labelOf(f)} box.`);
       continue;
     }
     if (d.text !== f.text) changes.push({ box: d, text: f.text });

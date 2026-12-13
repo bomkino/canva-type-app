@@ -103,7 +103,8 @@ test("cleanups", () => {
 });
 
 test("style ranges for stars", () => {
-  const rule = STYLE_PRESETS.find((r) => r.id === "titles")!;
+  const rule = STYLE_PRESETS.find((r) => r.id === "titles");
+  if (!rule) throw new Error("Missing title rule");
   const r = findStyleRanges("Like *Fleabag* meets *Severance*.", rule);
   expect(r).toHaveLength(2);
   expect(r[0].strip).toBeDefined();
@@ -116,7 +117,8 @@ test("gradient renders", () => {
 });
 
 test("drop cap plan", () => {
-  const p = planDropCap("“Once upon a time", font, 1.4, { left: 100, top: 100 }, m, { lines: 3 })!;
+  const p = planDropCap("“Once upon a time", font, 1.4, { left: 100, top: 100 }, m, { lines: 3 });
+  if (!p) throw new Error("Missing drop cap plan");
   expect(p.letter).toBe("“O");
   expect(p.rest.startsWith("nce")).toBe(true);
   expect(p.capFont.sizePx).toBeGreaterThan(font.sizePx * 2);

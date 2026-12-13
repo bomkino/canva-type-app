@@ -9,13 +9,13 @@ import { getDesignMetadata, getDesignToken, openDesign, requestExport } from "@c
 import type { DesignEditing, TextRegion } from "@canva/design";
 import { measurer } from "../fonts/loader";
 import { decodeHang, decodeThreadTag, stripOurs } from "../engine/markers";
-import { detectRoles } from "../engine/roles";
+import { classifySizes } from "../engine/roles";
 import type { RoleId } from "../engine/roles";
 import { hasTabRuns, layoutTabs, stripTabs, TAB_RE } from "../engine/tabs";
 import type { Leader } from "../engine/tabs";
 import type { Details } from "../engine/fields";
 import { fieldEdits, fieldsPlain, unfill, keepPlaceholders } from "../engine/fields";
-import { pageProof, storyIn, storyOut, type IdentifiedBox } from "../engine/story";
+import { storyIn, storyOut, type IdentifiedBox } from "../engine/story";
 import type { RoleLabel } from "../engine/copyformat";
 import { labelOf, matchCopy, readCopy, writeCopy } from "../engine/copyformat";
 import type { Palette } from "../engine/swatches";
@@ -111,7 +111,7 @@ type Col = { ref?: { type?: string; color?: string }; set: (s: { type: "solid"; 
 type PathLike = { fill?: { colorContainer?: Col }; stroke?: { colorContainer?: Col } };
 
 /** Find every colour in the deck (or page): text, filled boxes, shapes, page backgrounds. */
-export async function scanColours(scope: PageScope): Promise<FoundColour[]> {
+function colourCollector() {
   const found = new Map<string, FoundColour>();
   const add = (c: string | undefined, where: "text" | "fill" | "shape" | "page", n = 1) => {
     const h = normHex(c);
@@ -121,10 +121,11 @@ export async function scanColours(scope: PageScope): Promise<FoundColour[]> {
     f.where.add(where);
     found.set(h, f);
   };
-  const visit = (page: Page) => {
+  const visit = (page: Page, includeText = true) => {
     add((page.background?.colorContainer.ref as { color?: string } | undefined)?.color, "page");
     everyElement(page, (el) => {
-      if (el.type === "text") for (const r of el.text.readTextRegions()) add(r.formatting?.color, "text", r.text.length);
+      if (includeText && el.type === "text")
+        for (const r of el.text.readTextRegions()) add(r.formatting?.color, "text", r.text.length);
       if (el.type === "rect") {
         add((el.fill.colorContainer.ref as { color?: string } | undefined)?.color, "fill");
         add(strokeCol(el)?.ref?.color, "fill");
@@ -137,8 +138,12 @@ export async function scanColours(scope: PageScope): Promise<FoundColour[]> {
         });
     });
   };
-  await eachPage(scope, async (page) => visit(page), false);
-  return [...found.values()].sort((a, b) => b.count - a.count);
+  return { add, visit, result: () => [...found.values()].sort((a, b) => b.count - a.count) };
+}
+export async function scanColours(scope: PageScope): Promise<FoundColour[]> {
+  const collector = colourCollector();
+  await eachPage(scope, async (page) => collector.visit(page), false);
+  return collector.result();
 }
 
 /** Replace colours exactly (same hex only) everywhere in scope. Pictures keep their colours. */
@@ -655,7 +660,7 @@ export async function placeTable(csv: string, leader: Leader,decimal?:"."|","): 
 
 const LABEL_OF: Record<RoleId, RoleLabel> = { display: "DISPLAY", title: "TITLE", heading: "HEADING", body: "BODY", small: "SMALL" };
 
-type DeckBox = IdentifiedBox & { el: TextEl; p: Placed & { el: TextEl }; locked: boolean; fields: boolean; flowed: boolean; tabs: boolean; spacerSize?: number };
+type DeckBox = IdentifiedBox & { locked: boolean; fields: boolean; flowed: boolean; tabs: boolean; spacerSize?: number };
 
 /** The author's words of a box: our marks, spacers and leader runs taken out; field values kept. */
 // the author's own joiners (emoji, Persian, Indic) stay; only our marks go
@@ -667,74 +672,147 @@ const wordsOf = (t: string) =>
     .replace(/[\u2060-\u2064]/g, "")
     .replace(/\n+$/, "");
 
-/** Read every eligible box, in reading order, with its strict label. */
-async function deckBoxes(page: Page, slide: number, roleBySize: Map<string, RoleId> | undefined, samples: { size: number; font?: string; chars: number }[], pageLocked = false): Promise<DeckBox[]> {
-  const boxes: { p: Placed & { el: TextEl }; size: number; font?: string }[] = [];
+// Only plain records leave an openPage callback. Keep the live target
+// separately for the duration of a checked write.
+type StoryRow = Omit<DeckBox, "label" | "n"> & { size: number; left: number; top: number };
+type LiveRow = { row: StoryRow; p: Placed & { el: TextEl } };
+function inventory() {
+  return {
+    colours: colourCollector(),
+    pictures: 0,
+    pages: 0,
+    fonts: new Map<NonNullable<TextRegion["formatting"]>["fontRef"], number>(),
+  };
+}
+function readStoryPage(page: Page, slide: number, locked: boolean, report?: ReturnType<typeof inventory>) {
+  const rows: LiveRow[] = [];
+  const read = (el: TextEl) => {
+    const regions = el.text.readTextRegions();
+    if (report)
+      for (const r of regions) {
+        const ref = r.formatting?.fontRef;
+        if (ref) report.fonts.set(ref, (report.fonts.get(ref) ?? 0) + r.text.length);
+        report.colours.add(r.formatting?.color, "text", r.text.length);
+      }
+    return regions;
+  };
+  if (report) report.colours.visit(page, false);
   for (const p of placedElements(page)) {
+    if (report && p.el.type === "rect" && p.el.fill.mediaContainer.ref?.type === "image") report.pictures++;
     if (p.el.type !== "text") continue;
-    const t = p.el.text.readPlaintext();
-    const tag = decodeThreadTag(t);
-    if (tag) continue; // drop caps and columns: edit those by hand
-    if (isParentCopy(t)) continue; // repeats on every page; edit the parent
-    if (!wordsOf(t).trim()) continue;
-    const f = p.el.text.readTextRegions().find((r) => r.text.replace(/[\s\u200B-\u2064]/g, ""))?.formatting ?? {};
-    const size = f.fontSize ?? 0;
-    const font = await fontName(f.fontRef);
-    boxes.push({ p: p as Placed & { el: TextEl }, size, font });
-    samples.push({ size, font, chars: wordsOf(t).length });
-  }
-  if (!roleBySize) return [];
-  // reading order: rows (tops within 12 px), then left to right
-  boxes.sort((a, b) => (Math.abs(a.p.rect.top - b.p.rect.top) > 12 ? a.p.rect.top - b.p.rect.top : a.p.rect.left - b.p.rect.left));
-  const counts = new Map<RoleLabel, number>();
-  return boxes.map(({ p, size, font }) => {
-    const role = roleBySize.get(`${Math.round(size * 10)}|${font ?? ""}`) ?? "body";
-    const label = LABEL_OF[role];
-    const n = (counts.get(label) ?? 0) + 1;
-    counts.set(label, n);
     const raw = p.el.text.readPlaintext();
-    const sp = p.el.text.readTextRegions();
+    const text = decodeThreadTag(raw) || isParentCopy(raw) ? "" : wordsOf(raw);
+    if (!text.trim()) {
+      if (report) read(p.el);
+      continue;
+    }
+    const sp = read(p.el);
+    const size = sp.find((r) => r.text.replace(/[\s\u200B-\u2064]/g, ""))?.formatting?.fontSize ?? 0;
     let spacerSize: number | undefined;
     for (const r of sp) if (r.text.includes(SPACER)) spacerSize = r.formatting?.fontSize;
-    // a box on a locked page or in a locked group is locked too; a box that only hangs its quotes is flowed too
-    const locked = pageLocked || isLocked(p.el) || (!!p.parent && isLocked(p.parent));
-    return { slide, label, n, pageId: page.id, fingerprint: JSON.stringify([p.rect, p.el.rotation, sp]), text: wordsOf(raw), el: p.el, p, locked, fields: /\u2064/.test(raw), flowed: FLOWED.test(raw) || decodeHang(raw, 1) > 0, tabs: hasTabRuns(raw), spacerSize };
+    rows.push({
+      p: p as LiveRow["p"],
+      row: {
+        slide,
+        pageId: page.id,
+        size,
+        left: p.rect.left,
+        top: p.rect.top,
+        fingerprint: report ? "" : JSON.stringify([p.rect, p.el.rotation, sp]),
+        text,
+        locked: locked || page.locked || isLocked(p.el) || (!!p.parent && isLocked(p.parent)),
+        fields: /\u2064/.test(raw),
+        flowed: FLOWED.test(raw) || decodeHang(raw, 1) > 0,
+        tabs: hasTabRuns(raw),
+        spacerSize,
+      },
+    });
+  }
+  return rows;
+}
+const readingOrder = (a: StoryRow, b: StoryRow) => (Math.abs(a.top - b.top) > 12 ? a.top - b.top : a.left - b.left);
+
+// Role assignment depends only on size and character count. No font names
+// or second SDK pass needed. Preserve sample order for tied character counts.
+async function collectDeck(report?: ReturnType<typeof inventory>): Promise<DeckBox[]> {
+  const pages: StoryRow[][] = [];
+  await openDesign({ type: "all_pages" }, async (session) => {
+    const refs = session.pageRefs.toArray();
+    if (report) report.pages = refs.length;
+    for (const [i, ref] of refs.entries()) {
+      if (ref.type !== "absolute") continue;
+      const result = await session.helpers.openPage(ref, async ({ page }) => {
+        pages.push(readStoryPage(page, i + 1, ref.locked, report).map((item) => item.row));
+      });
+      if (result.status !== "executed") throw new Error("Could not read slide " + (i + 1) + ". Try again.");
+    }
+  });
+  const byChars = new Map<number, number>();
+  for (const page of pages)
+    for (const row of page) {
+      const size = Math.round(row.size);
+      byChars.set(size, (byChars.get(size) ?? 0) + row.text.length);
+    }
+  const roleOf = classifySizes(byChars);
+  return pages.flatMap((group) => {
+    const counts = new Map<RoleLabel, number>();
+    return group.sort(readingOrder).map((r) => {
+      const label = LABEL_OF[roleOf(r.size)];
+      const n = (counts.get(label) ?? 0) + 1;
+      counts.set(label, n);
+      return { ...r, label, n };
+    });
   });
 }
 
-/** Two passes over the scope: roles across all pages, then labelled boxes. */
-async function collectDeck(fn?: (boxes: DeckBox[], page: Page, helpers: Helpers) => Promise<void>, save: () => boolean = () => true): Promise<DeckBox[]> {
-  const samples: { size: number; font?: string; chars: number }[] = [];
-  await openDesign({ type: "all_pages" }, async (s) => {
-    const refs = s.pageRefs.toArray();
-    for (let i = 0; i < refs.length; i++) {
-      const ref = refs[i];
-      if (ref.type !== "absolute") continue;
-      await s.helpers.openPage(ref, async (o) => {
-        if (o.page.type === "absolute") await deckBoxes(o.page, i + 1, undefined, samples);
+// Reopen every included slide, even if only one of them has edits. Compare
+// positions, styles, text and page identity before allowing the single sync.
+async function writeCheckedCopy(
+  deck: DeckBox[],
+  slides: Set<number>,
+  edit: (boxes: (DeckBox & { el: TextEl; p: LiveRow["p"] })[], page: Page) => Promise<void>,
+  complete: () => boolean,
+) {
+  const before = new Map<number, DeckBox[]>();
+  for (const b of deck) {
+    if (!slides.has(b.slide)) continue;
+    const group = before.get(b.slide);
+    if (group) group.push(b);
+    else before.set(b.slide, [b]);
+  }
+  let saved = false;
+  await openDesign({ type: "all_pages" }, async (session) => {
+    const refs = session.pageRefs.toArray();
+    for (const [slide, original] of before) {
+      const ref = refs[slide - 1];
+      if (!ref || ref.type !== "absolute") return;
+      let matched = false;
+      const result = await session.helpers.openPage(ref, async ({ page }) => {
+        if (page.id !== original[0].pageId) return;
+        const live = readStoryPage(page, slide, ref.locked).sort((a, b) => readingOrder(a.row, b.row));
+        if (original.length !== live.length) return;
+        // Page ID and count were checked above. Compare the original
+        // strings directly instead of re-encoding all rich text as JSON.
+        if (live.some(({ row }, i) => row.text !== original[i].text || row.fingerprint !== original[i].fingerprint))
+          return;
+        const boxes = live.map(({ row, p }, i) => ({
+          ...row,
+          label: original[i].label,
+          n: original[i].n,
+          el: p.el,
+          p,
+        }));
+        matched = true;
+        await edit(boxes, page);
       });
+      if (!matched || result.status !== "executed") return;
+    }
+    if (complete() && before.size === slides.size) {
+      await session.sync();
+      saved = true;
     }
   });
-  const { assign } = detectRoles(samples.map((x, i) => ({ key: String(i), fontSize: x.size, fontName: x.font, chars: x.chars })));
-  const roleBySize = new Map<string, RoleId>();
-  samples.forEach((x, i) => roleBySize.set(`${Math.round(x.size * 10)}|${x.font ?? ""}`, assign.get(String(i)) as RoleId));
-  const all: DeckBox[] = [];
-  await openDesign({ type: "all_pages" }, async (s) => {
-    const refs = s.pageRefs.toArray();
-    for (let i = 0; i < refs.length; i++) {
-      const ref = refs[i];
-      if (ref.type !== "absolute") continue;
-      await s.helpers.openPage(ref, async (o) => {
-        if (o.page.type !== "absolute") return;
-        const boxes = await deckBoxes(o.page, i + 1, roleBySize, [], ref.locked);
-        all.push(...boxes);
-        if (fn) await fn(boxes, o.page, o.helpers);
-      });
-    }
-    // nothing is kept unless the caller says the whole run went as checked
-    if (fn && save()) await s.sync();
-  });
-  return all;
+  return saved;
 }
 
 /** Story view: all the deck's words in the strict format. */
@@ -770,22 +848,12 @@ export async function importCopy(src: string, flow: FlowSettings = DEFAULT_FLOW)
   if (errs.length) return { ok: false, message: `Nothing changed. The copy and the deck don't match in ${errs.length} ${errs.length === 1 ? "place" : "places"}.`, notes: errs.slice(0, 12) };
   if (m.changes.length === 0) return { ok: true, message: "The deck already has exactly this copy." };
   // pass 2: apply, matching boxes by slide and label again
-  const before = new Map<string,DeckBox[]>();
-  for (const box of deck) {
-    if (!before.has(box.pageId)) before.set(box.pageId,[]);
-    before.get(box.pageId)?.push(box);
-  }
   const want = new Map(m.changes.map((c) => [`${c.box.slide}|${c.box.label}|${c.box.n}`, { text: c.text, from: c.box.text }]));
   let done = 0;
   let stale = false;
   const relineup: number[] = [];
   const unflowed: number[] = [];
-  await collectDeck(async (boxes, page) => {
-    if (pageProof(boxes) !== pageProof(before.get(page.id) ?? []) ||
-        boxes[0]?.slide !== before.get(page.id)?.[0]?.slide) {
-      stale = true;
-      return;
-    }
+  const saved=await writeCheckedCopy(deck,new Set(file.map(b=>b.slide)),async (boxes,page)=>{
     for (const b of boxes) {
       const w = want.get(`${b.slide}|${b.label}|${b.n}`);
       if (w === undefined) continue;
@@ -817,7 +885,7 @@ export async function importCopy(src: string, flow: FlowSettings = DEFAULT_FLOW)
       done++;
     }
   }, () => !stale && done === want.size);
-  if (stale || done !== want.size) return { ok: false, message: "Nothing changed. The deck changed while Copy In was checking it. Press Get the deck's copy and try again." };
+  if (!saved) return { ok: false, message: "Nothing changed. The deck changed while Copy In was checking it. Press Get the deck's copy and try again." };
   const slides = (xs: number[]) => `${new Set(xs).size === 1 ? "slide" : "slides"} ${[...new Set(xs)].join(", ")}`;
   const notes = [relineup.length ? `Press Line up index again on ${slides(relineup)}.` : "", unflowed.length ? `The new words couldn't be wrapped again on ${slides(unflowed)}. Press Re-flow there.` : ""].filter(Boolean);
   return { ok: true, message: `Copy In: changed ${done} ${done === 1 ? "box" : "boxes"}. Everything else was already the same.`, notes };
@@ -883,28 +951,15 @@ export type Snapshot = { at: string; copy: string };
 /** A plain-text handover sheet: fonts, colours, slides, and what changed since the last send. */
 export async function handoverNotes(palette: Palette | undefined, last: Snapshot | undefined): Promise<{ text: string; copy: string }> {
   const fonts = new Map<string, number>();
-  let pages = 0;
-  let pictures = 0;
-  await openDesign({ type: "all_pages" }, async (s) => {
-    const refs = s.pageRefs.toArray();
-    pages = refs.length;
-    for (const ref of refs) {
-      if (ref.type !== "absolute") continue;
-      await s.helpers.openPage(ref, async (o) => {
-        if (o.page.type !== "absolute") return;
-        for (const p of placedElements(o.page)) {
-          if (p.el.type === "text")
-            for (const r of p.el.text.readTextRegions()) {
-              const n = await fontName(r.formatting?.fontRef);
-              if (n) fonts.set(n, (fonts.get(n) ?? 0) + r.text.length);
-            }
-          if (p.el.type === "rect" && p.el.fill.mediaContainer.ref?.type === "image") pictures++;
-        }
-      });
-    }
-  });
-  const colours = await scanColours("deck");
-  const story = { text: writeCopy(await collectDeck()) };
+  const report = inventory();
+  const boxes = await collectDeck(report);
+  const story = writeCopy(boxes);
+  const { pages, pictures } = report;
+  const colours = report.colours.result();
+  for (const [ref, characters] of report.fonts) {
+    const name = await fontName(ref);
+    if (name) fonts.set(name, (fonts.get(name) ?? 0) + characters);
+  }
   const meta = await getDesignMetadata().catch(() => ({ title: undefined }));
   const named = new Map((palette?.swatches ?? []).flatMap((sw) => [[normHex(sw.night) ?? "", sw.name], [normHex(sw.day) ?? "", `${sw.name} (day)`]]));
   const lines: string[] = [];
@@ -915,15 +970,15 @@ export async function handoverNotes(palette: Palette | undefined, last: Snapshot
   if (!last) lines.push("- First send: nothing to compare with yet.");
   else {
     const before = new Map(readCopy(last.copy).boxes.map((b) => [`${b.slide}|${labelOf(b)}`, b.text]));
-    const after = new Map(readCopy(story.text).boxes.map((b) => [`${b.slide}|${labelOf(b)}`, b.text]));
+    const after = new Map(boxes.map((b) => [`${b.slide}|${labelOf(b)}`, b.text]));
     const changed: string[] = [];
     for (const [k, v] of after) if (!before.has(k)) changed.push(`- Slide ${k.split("|")[0]} ${k.split("|")[1]}: new`);
     else if (before.get(k) !== v) changed.push(`- Slide ${k.split("|")[0]} ${k.split("|")[1]}: changed`);
     for (const k of before.keys()) if (!after.has(k)) changed.push(`- Slide ${k.split("|")[0]} ${k.split("|")[1]}: removed`);
     lines.push(`(compared with the send of ${last.at})`, ...(changed.length ? changed : ["- No copy changes."]));
   }
-  lines.push("", "COPY", story.text);
-  return { text: lines.join("\n"), copy: story.text };
+  lines.push("", "COPY", story);
+  return { text: lines.join("\n"), copy: story };
 }
 
 /** Ask Canva to export the deck (PDF and PowerPoint); returns download links. */

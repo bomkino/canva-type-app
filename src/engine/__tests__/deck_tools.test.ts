@@ -63,11 +63,12 @@ describe("deck details", () => {
 });
 
 describe("strict copy format", () => {
-  const deck: CopyBox[] = [
-    { slide: 1, label: "DISPLAY", n: 1, text: "Night Shift" },
-    { slide: 2, label: "TITLE", n: 1, text: "Premise" },
-    { slide: 2, label: "BODY", n: 1, text: "First paragraph.\n\nSecond paragraph." },
-    { slide: 2, label: "BODY", n: 2, text: "Aside" },
+  const box=(slide:number,label:CopyBox["label"],n:number,text:string):CopyBox=>({slide,label,n,text});
+  const deck = [
+    box(1, "DISPLAY", 1, "Night Shift"),
+    box(2, "TITLE", 1, "Premise"),
+    box(2, "BODY", 1, "First paragraph.\n\nSecond paragraph."),
+    box(2, "BODY", 2, "Aside"),
   ];
   test("round trip", () => {
     const back = readCopy(writeCopy(deck));
@@ -83,6 +84,13 @@ describe("strict copy format", () => {
     const r = matchCopy(readCopy(edited).boxes, deck);
     expect(r.problems).toEqual([]);
     expect(r.changes).toEqual([{ box: deck[1], text: "The premise" }]);
+  });
+  test("an equal count cannot substitute for matching labels and numbers", () => {
+    const shuffled=deck.slice().reverse().map(row=>({...row}));
+    shuffled[0].text="Edited";
+    expect(matchCopy(shuffled,deck)).toEqual({changes:[{box:deck[3],text:"Edited"}],problems:[]});
+    shuffled[0].n=8;
+    expect(matchCopy(shuffled,deck).problems).toHaveLength(2);
   });
   test("missing or extra boxes stop it", () => {
     const missing = writeCopy(deck).replace("BODY 2: Aside\n", "");

@@ -5,3 +5,5 @@
 ## 2026-12-13
 
 Kay asked for simple, deterministic tools that remove repetitive work. We set one reviewed action across 100 eligible pages as the target. The SDK rules shaped the design. Select same stays in the panel, copy follows checked page keys, and export comparisons run on local PDFs. A narrow browser fixture exposed an Apply button losing clicks and a headline starting 80 rows down. Both were fixed and checked again.
+
+A second pass tracked where the time went. Indexing the picks once removed repeated searches. Combining page reads shortened handover and copy checks. We added literal replacement with a checkbox per box, and numbered sequences. At 300 px wide we skipped the first and last of 101 boxes and checked the 99 edits in between.

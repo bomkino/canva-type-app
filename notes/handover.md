@@ -16,7 +16,7 @@
 ## Where things stand
 
 - Last landed: PR #1 (the app) and PR #2 (these notes), 13 Dec 2026.
-- The batch tools branch adds 21 editor commands, upgrades to all six tabs and local PDF proofs. Read `100x.md` for targets, offline results and what still needs Canva. No live Preview yet.
+- Branch `codex/canva-batch-tools` adds 23 editor commands, including exact text replacement and numbering, upgrades to all six tabs, and local PDF proofs. Read `100x.md` for targets, offline results and what still needs Canva. No live Preview yet.
 - The Pages site serves the placeholder, with noindex (checked 13 Dec).
 - Now, next and blocked: in `tasks.md`, so they live in one place.
 
@@ -27,7 +27,7 @@
 
 ## Verified
 
-- 2026-12-13 batch tools build. 83 Jest tests, four Python tests, TypeScript and 2.37 MB bundle. Chromium exercised the panel with simulated SDK data. See `100x.md`.
+- 2026-12-13 batch tools build. 101 Jest tests, four Python tests, clean TypeScript and lint, 2.38 MB bundle. Chromium exercised the panel with simulated SDK data. Selection matching took 0.25 ms for 1,000 picks among 2,000 boxes. All 120 render comparisons matched. See `100x.md`.
 
 - 2026-12-09: GitHub reports the licence `CC0-1.0` (`gh api`). PR #1 is a draft, mergeable and clean before this fill (`gh pr view`).
 - 2026-12-13: https://canva-type-app.pages.dev answers 200 with the placeholder, `noindex` in the page and the `X-Robots-Tag` header (curl).

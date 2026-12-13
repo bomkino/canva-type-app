@@ -21,8 +21,7 @@ export interface Measurer {
   hasGlyph?(ch: string, font: FontSpec): boolean;
 }
 
-const cssFont = (f: FontSpec) =>
-  `${f.italic ? "italic " : ""}${f.weight} ${f.sizePx}px "${f.family}", sans-serif`;
+const cssFont = (f: FontSpec) => `${f.italic ? "italic " : ""}${f.weight} ${f.sizePx}px "${f.family}", sans-serif`;
 
 /** Measurer on top of a 2D canvas context. Works in the app iframe. */
 export class CanvasMeasurer implements Measurer {
@@ -46,13 +45,13 @@ export class CanvasMeasurer implements Measurer {
   }
 
   width(text: string, f: FontSpec): number {
-    const key = cssFont(f) + "|" + f.letterSpacingEm + "|" + text;
+    const font = cssFont(f);
+    const key = font + "|" + f.letterSpacingEm + "|" + text;
     const hit = this.cache.get(key);
     if (hit !== undefined) return hit;
-    this.ctx.font = cssFont(f);
+    this.ctx.font = font;
     const w =
-      this.ctx.measureText(text).width +
-      visibleCount(text) * f.letterSpacingEm * f.sizePx;
+      this.ctx.measureText(text).width + (f.letterSpacingEm ? visibleCount(text) * f.letterSpacingEm * f.sizePx : 0);
     if (this.cache.size > 20000) this.cache.clear();
     this.cache.set(key, w);
     return w;
@@ -82,8 +81,12 @@ export class CanvasMeasurer implements Measurer {
 
 /** Invisible format characters (our marks): no width, no letter spacing. */
 export const IGNORABLE = /[\u200B-\u200F\u2060-\u2064\uFEFF]/;
-const IGNORABLE_G = /[\u200B-\u200F\u2060-\u2064\uFEFF]/g;
-export const visibleCount = (t: string) => [...t.replace(IGNORABLE_G, "")].length;
+export function visibleCount(text: string) {
+  if (!/[\u200B-\u200F\u2060-\u2064\uD800-\uDBFF\uFEFF]/.test(text)) return text.length;
+  let count = 0;
+  for (const char of text) if (!IGNORABLE.test(char)) count++;
+  return count;
+}
 
 /** Simple measurer for tests: every character is `em` wide. */
 export class FixedMeasurer implements Measurer {

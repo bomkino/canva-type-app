@@ -11,14 +11,14 @@ export type CleanupId =
   | "keepNumbers"
   | "noOrphanWords";
 
-export const CLEANUPS: { id: CleanupId; label: string; hint: string; on: boolean }[] = [
-  { id: "quotes", label: "Curly quotes", hint: "\"Hi\" → “Hi”, it's → it’s", on: true },
-  { id: "dashes", label: "Proper dashes", hint: "-- → —, 1990-95 → 1990–95", on: true },
-  { id: "ellipsis", label: "Ellipsis", hint: "... → …", on: true },
-  { id: "spaces", label: "Tidy spaces", hint: "Double spaces, space before ! ? :", on: true },
-  { id: "keepNames", label: "Keep names together", hint: "Names you list never split across lines", on: true },
-  { id: "keepNumbers", label: "Keep numbers with units", hint: "10 min, Ep 4, £2.5 m, 8 x 30'", on: true },
-  { id: "noOrphanWords", label: "No lonely last word", hint: "Glues the last two words of short lines", on: false },
+export const CLEANUPS: { id: CleanupId; on: boolean }[] = [
+  { id: "quotes", on: true },
+  { id: "dashes", on: true },
+  { id: "ellipsis", on: true },
+  { id: "spaces", on: true },
+  { id: "keepNames", on: true },
+  { id: "keepNumbers", on: true },
+  { id: "noOrphanWords", on: false },
 ];
 
 const NBSP = "\u00A0";
@@ -74,17 +74,16 @@ export function applyCleanups(text: string, on: Set<CleanupId>, names: string[] 
 
 export type StyleRule = {
   id: string;
-  label: string;
   pattern: string; // regex source
   flags: string;
   style: { color?: string; fontWeight?: "bold" | "normal"; fontStyle?: "italic" | "normal"; decoration?: "underline" | "none" };
 };
 
 export const STYLE_PRESETS: StyleRule[] = [
-  { id: "titles", label: "Titles in *stars* → italic", pattern: "\\*([^*\\n]+)\\*", flags: "g", style: { fontStyle: "italic" } },
-  { id: "episodes", label: "Ep 1, Episode 4 → bold", pattern: "\\b(Ep|Episode)\\u00A0?\\s?\\d+\\b", flags: "gi", style: { fontWeight: "bold" } },
-  { id: "money", label: "Money and numbers → accent", pattern: "[£$€₹]\\d[\\d.,]*\\s?(m|bn|k)?\\b", flags: "gi", style: { fontWeight: "bold" } },
-  { id: "caps", label: "WORDS IN CAPS → bold", pattern: "\\b[A-Z]{3,}(\\s+[A-Z]{3,})*\\b", flags: "g", style: { fontWeight: "bold" } },
+  { id: "titles", pattern: "\\*([^*\\n]+)\\*", flags: "g", style: { fontStyle: "italic" } },
+  { id: "episodes", pattern: "\\b(Ep|Episode)\\u00A0?\\s?\\d+\\b", flags: "gi", style: { fontWeight: "bold" } },
+  { id: "money", pattern: "[£$€₹]\\d[\\d.,]*\\s?(m|bn|k)?\\b", flags: "gi", style: { fontWeight: "bold" } },
+  { id: "caps", pattern: "\\b[A-Z]{3,}(\\s+[A-Z]{3,})*\\b", flags: "g", style: { fontWeight: "bold" } },
 ];
 
 /** Find ranges to style. Returns [start,end) indexes and which characters to delete (e.g. the stars). */

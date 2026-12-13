@@ -14,49 +14,44 @@ const bits = (n: number) =>
     .padStart(4, "0")
     .replace(/1/g, "\u200D")
     .replace(/0/g, "\u200C");
-const openOf=(name:string)=>{
-  const id=FIELDS.indexOf(name as FieldName);
-  const code=id>=0?bits(id):Array.from(name,c=>bits(c.charCodeAt(0)>>4)+bits(c.charCodeAt(0)&15)).join("");
-  return MARK+code+MARK;
+const openOf = (name: string) => {
+  const id = FIELDS.indexOf(name as FieldName);
+  const code =
+    id >= 0 ? bits(id) : Array.from(name, (c) => bits(c.charCodeAt(0) >> 4) + bits(c.charCodeAt(0) & 15)).join("");
+  return MARK + code + MARK;
 };
-const decodeName=(b:string)=>{
-  const binary=b.replace(/\u200D/g,"1").replace(/\u200C/g,"0");
-  if(binary.length===4)return FIELDS[parseInt(binary,2)];
-  if(binary.length%8!==0)return undefined;
-  const key=(binary.match(/.{8}/g)??[]).map(byte=>String.fromCharCode(parseInt(byte,2))).join("");
-  return /^[a-z][a-z0-9_-]*$/.test(key)?key:undefined;
+const decodeName = (b: string) => {
+  const binary = b.replace(/\u200D/g, "1").replace(/\u200C/g, "0");
+  if (binary.length === 4) return FIELDS[parseInt(binary, 2)];
+  if (binary.length % 8 !== 0) return undefined;
+  const key = (binary.match(/.{8}/g) ?? []).map((byte) => String.fromCharCode(parseInt(byte, 2))).join("");
+  return /^[a-z][a-z0-9_-]*$/.test(key) ? key : undefined;
 };
 const CLOSE = MARK + MARK;
 const FIELD_RE = /\u2064([\u200C\u200D]{4,})\u2064([^\u2064]*)\u2064\u2064/g;
 const PLACEHOLDER_RE = /\{([a-z][a-z0-9_-]*)\}/gi;
 
+// Match entire existing fields first. Never process placeholders inside their values.
+const TOKEN_RE = new RegExp(FIELD_RE.source + "|" + PLACEHOLDER_RE.source, "gi");
+
 export type FieldEdit = { index: number; length: number; text: string };
 
 /** Edits that fill placeholders and refresh filled fields. Empty when nothing changes. */
 export function fieldEdits(text: string, raw: Details): FieldEdit[] {
-  // values can't hold our marks
-  const values: Details = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, v?.replace(/\u2064/g, "")]));
+  if (!text.includes(MARK) && !text.includes("{")) return [];
   const edits: FieldEdit[] = [];
-  for (const m of text.matchAll(FIELD_RE)) {
-    if (m.index === undefined || !m[1]) continue;
-    const name = decodeName(m[1]);
-    if (!name) continue;
-    const v = Object.prototype.hasOwnProperty.call(values,name)?values[name]:undefined;
-    if (v === undefined || v === m[2]) continue;
-    // replace only the value, so its formatting stays
-    edits.push({ index: m.index + 2 + m[1].length, length: (m[2] ?? "").length, text: v });
+  for (const m of text.matchAll(TOKEN_RE)) {
+    const name = m[1] ? decodeName(m[1]) : m[3].toLowerCase();
+    if (!name || !Object.prototype.hasOwnProperty.call(raw, name)) continue;
+    const value = raw[name]?.replace(/\u2064/g, "");
+    if (value === undefined || value === m[2]) continue;
+    if (m[1]) {
+      edits.push({ index: m.index + 2 + m[1].length, length: m[2].length, text: value });
+    } else {
+      edits.push({ index: m.index, length: m[0].length, text: openOf(name) + value + CLOSE });
+    }
   }
-  const filled = [...text.matchAll(FIELD_RE)].map((f) => [f.index ?? 0, (f.index ?? 0) + f[0].length]);
-  for (const m of text.matchAll(PLACEHOLDER_RE)) {
-    if (m.index === undefined || !m[1]) continue;
-    // a {placeholder} typed inside a filled value is part of that value
-    if (filled.some(([a, b]) => (m.index as number) >= a && (m.index as number) < b)) continue;
-    const name = m[1].toLowerCase() as FieldName;
-    const v = Object.prototype.hasOwnProperty.call(values,name)?values[name]:undefined;
-    if (v === undefined) continue;
-    edits.push({ index: m.index, length: m[0].length, text: openOf(name) + v + CLOSE });
-  }
-  return edits.sort((a, b) => b.index - a.index);
+  return edits.reverse();
 }
 
 /** Turn filled fields back into {placeholders}. */

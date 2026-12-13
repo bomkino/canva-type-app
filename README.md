@@ -25,14 +25,17 @@ Playfair Display already uses them by default.
 
 ## Batch tools
 
-1. Choose a tool. Pick text or pictures in Canva and press **Use Canva selection**. For shapes, or when the same text appears twice, press **Read page and pick by number**. Numbers follow layer order.
+1. Search the 23 commands by name or browse by job. Pick text or pictures in Canva and press **Use Canva selection**. For shapes, or when the same text appears twice, press **Read page and pick by number**. Numbers follow layer order. Search the full text or enter `#12` to pick item 12.
 2. Choose targets. **Select same** builds a list inside the app. Pick a compatible command to keep the filters. Use `2-12, 17`, `odd, !3` or `all, !1, !8-10`. Exclusions win.
-3. Review the proposed items. Page previews update locally. For a range or deck press **Preview pages**. **Apply** checks those targets again before one sync. A stale target cancels the write.
-4. **Repeat on new selection** restores the last settings in the open panel for review. Saved presets are local to this browser and exclude pasted content, selected items and files.
+3. Review the proposed items. Page previews update locally. For a range or deck press **Preview pages** once. Settings reuse that snapshot until you press **Refresh pages** or read a new source. **Apply** checks those targets again before one sync. A stale target cancels the write.
+4. The picker shows 20 items at a time and review shows five. Use the arrows or enter a results page number to jump through long lists.
+5. **Repeat on new selection** restores the last settings in the open panel for review. Saved presets are local to this browser and exclude pasted content, selected items and files.
 
 | Job | Controls |
 |---|---|
 | Target | Select same by type, font, weight, size, colour, picture, bounds, rotation or opacity. Combine filters for an exact match. |
+| Find and replace text | Start with **Read page** to search without a selection. Match exact text anywhere or as whole words. Case matters. Blank replacement deletes a match. Untick any box to skip it. The count includes repeated occurrences. |
+| Number boxes | Use `Scene {n}`, start 1, step 2 and three digits for `Scene 001`, `Scene 003` and so on. Negative steps count down. Numbers follow page order, then top to bottom and left to right. |
 | Reuse | Paste properties from the first pick. Find and replace style takes two samples, old then new. Replace font checks weights and italics. An optional map looks like `normal=medium, bold=heavy`. |
 | Fill | Paste into boxes takes tab-separated cells in page order then top to bottom and left to right. Counts must match. **Continuous story** takes a line budget per box, leaves unused boxes alone and refuses overflow. |
 | Edit | Split paragraphs, join text, swap positions, dimensions, text or styles. Paste everywhere skips the source page. |
@@ -40,7 +43,11 @@ Playfair Display already uses them by default.
 | Typeset | Fit headlines to a line count and minimum size. Keep last words together by count and width. Justify. Enter case-sensitive hyphenation points like `ty-pog-ra-phy`. |
 | Replace pictures | Pick one example per asset. Upload PNG or JPEG replacements to Canva. Assign an exact uploaded filename to each picked source. Uploads happen immediately and can remain if you cancel the edit. |
 
+Find and replace leaves other styled text in place. A match crossing a style boundary, emptying a box, or touching linked text, fields or lists stops the run. Number boxes replaces the entire copy in each eligible box. Use Deck details for numbers that update with slide position.
+
 Batch edits use top-level items on fixed layout pages. Ungroup first if needed. The limit is 10,000 changes per run. Load the corresponding font weight and style for measured edits. Use uniform, unthreaded text for copy and fitting. Text height follows Canva, so use top anchors for text width. Changing read-only dimensions requires replacing the item at its layer. Image replacement keeps the frame and flips. Check crops after replacement or copying. The SDK exposes neither original filenames nor crop transforms. Picture duplicates and destructive picture resizing are excluded.
+
+In **Stand out**, open **Plain gradient backgrounds** to render the preview. Click it for the next variation. Reuse the same settings and variation number to get that image again.
 
 ## Working across slides
 
@@ -110,6 +117,8 @@ Use Node from `.nvmrc`. Local tests and builds run without a Canva account. Prev
 4. `npm test` runs the local tests. Run `npx tsc --noEmit` for the type check. `npm run build` makes `dist/app.js`, which you can upload to the Developer Portal instead of running a dev server.
 
 Try it on a copy of a deck first.
+
+Run `npx tsx tools/benchmark.ts` and `npx tsx tools/selection_benchmark.ts` to measure local workloads. [Results and limits](notes/100x.md) include the baseline and comparison steps.
 
 ## Licences
 

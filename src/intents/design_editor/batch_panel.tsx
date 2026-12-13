@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { BatchReview, Pager } from "./batch_review";
+import { cloneElement, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import {
   Button,
@@ -23,8 +24,9 @@ import {
   defaults,
   fromSelection,
   itemLabel,
+  words,
   planBatch,
-  previewBatch,
+  readBatchPages,
   type Batch,
   type Settings,
   type Sheet,
@@ -34,7 +36,7 @@ import {
 } from "../../canva/batch";
 import type { Report } from "../../canva/actions";
 
-type Props = { busy: boolean; run: (fn: () => Promise<Report>) => Promise<void> };
+type Props = { texts: { current: string[] }; busy: boolean; run: (fn: () => Promise<Report>) => Promise<void> };
 const toggle = <T,>(items: T[], item: T) => (items.includes(item) ? items.filter((x) => x !== item) : [...items, item]);
 
 async function uploadFiles(files: File[]) {
@@ -67,9 +69,11 @@ async function uploadFiles(files: File[]) {
   return refs;
 }
 
-export function BatchPanel({ busy, run }: Props) {
+export function BatchPanel({ busy, run, texts }: Props) {
   const intl = useIntl();
   const tools: Record<Tool, string> = {
+    find: intl.formatMessage({ defaultMessage: "Find and replace text", description: "Batch command" }),
+    serial: intl.formatMessage({ defaultMessage: "Number boxes", description: "Batch command" }),
     style: intl.formatMessage({ defaultMessage: "Find and replace style", description: "Batch tool control" }),
     fit: intl.formatMessage({ defaultMessage: "Fit headlines", description: "Batch tool control" }),
     select: intl.formatMessage({ defaultMessage: "Select same", description: "Batch tool control" }),
@@ -100,34 +104,33 @@ export function BatchPanel({ busy, run }: Props) {
   const [font, setFont] = useState<Font>();
   const [images, setImages] = useState<Map<string, ImageRef>>();
   const [last, setLast] = useState<Settings>();
-  const [offset, setOffset] = useState(0);
+  const [pickOffset, setPickOffset] = useState(0);
+  const [snapshot, cache] = useState<{ source: Sheet; range: string; pages: Sheet[] }>();
+  const range = s.scope === "range" ? s.pages : s.scope === "deck" ? "all" : "";
+  const cached = base && snapshot?.source === base && range === snapshot.range ? snapshot.pages : undefined;
+  const findAll = s.tool === "find" && s.scope !== "picked" && !ids.length;
   const [query, search] = useState("");
   const [rev, refresh] = useState(0);
-  const selectionRef = useRef({ texts: [] as string[], images: [] as string[] });
+  const imageSelection = useRef<string[]>([]);
   useEffect(() => {
-    let a = 0,
-      b = 0;
-    const clearText = selection.registerOnChange({
-      scope: "plaintext",
-      onChange: async (event) => {
-        const ticket = ++a;
-        selectionRef.current.texts = [];
-        const data = event.count ? await event.read() : undefined;
-        if (ticket === a) selectionRef.current.texts = data?.contents.map((c) => c.text) ?? [];
-      },
-    });
-    const clearImage = selection.registerOnChange({
+    let ticket = 0;
+    const clear = selection.registerOnChange({
       scope: "image",
       onChange: async (event) => {
-        const ticket = ++b;
-        selectionRef.current.images = [];
-        const data = event.count ? await event.read() : undefined;
-        if (ticket === b) selectionRef.current.images = data?.contents.map((c) => c.ref) ?? [];
+        const current = ++ticket;
+        imageSelection.current = [];
+        if (!event.count) return;
+        try {
+          const data = await event.read();
+          if (ticket === current) imageSelection.current = data.contents.map((c) => c.ref);
+        } catch {
+          if (ticket === current) say("Selection changed. Select the image again.");
+        }
       },
     });
     return () => {
-      clearText();
-      clearImage();
+      ticket++;
+      clear();
     };
   }, []);
   const update = (patch: Partial<Settings>) => {
@@ -140,12 +143,12 @@ export function BatchPanel({ busy, run }: Props) {
   const pickedOnly = ["swap", "join", "gap"].includes(tool);
   useEffect(() => {
     review(undefined);
-    setOffset(0);
     say("");
-    if (!local || !base || !ids.length) return;
+    if (!base || (!ids.length && !findAll) || (!local && !cached)) return;
+    if (tool === "find" && !s.input) return;
     let alive = true;
     const timer = setTimeout(() => {
-      void planBatch(base, ids, s, [base], { font, images }).then(
+      void planBatch(base, ids, s, local ? [base] : (cached ?? []), { font, images }).then(
         (value) => {
           if (alive) review(value);
         },
@@ -158,24 +161,36 @@ export function BatchPanel({ busy, run }: Props) {
       alive = false;
       clearTimeout(timer);
     };
-  }, [base, ids, s, font, images, local]);
+  }, [base, ids, s, font, images, local, cached, findAll, tool]);
   const load = (useSelection: boolean) =>
     run(async () => {
+      cache(undefined);
       const sheet = await currentSheet();
+      setPickOffset(0);
       read(sheet);
       pick([]);
       review(undefined);
       search("");
       if (useSelection) {
-        const { texts, images: refs } = selectionRef.current;
-        const picked = fromSelection(sheet, texts, refs);
+        const picked = fromSelection(sheet, texts.current, imageSelection.current);
         if (!picked.length) throw new Error("Select text or a picture first, or pick items below.");
         pick(picked);
       }
-      return { ok: true, message: sheet.items.length + " supported items. " + sheet.ignored + " skipped." };
+      return {
+        ok: true,
+        message: intl.formatMessage(
+          {
+            defaultMessage: "{count, plural, one {# supported item} other {# supported items}}. {skipped} skipped.",
+            description: "Read active page",
+          },
+          { count: sheet.items.length, skipped: sheet.ignored },
+        ),
+      };
     });
   const options = (pairs: Record<string, string>) => Object.entries(pairs).map(([value, label]) => ({ value, label }));
-  const field = (label: string, node: React.ReactNode) => <FormField label={label} control={() => node} />;
+  const field = (label: string, node: React.ReactElement<{ id?: string }>) => (
+    <FormField label={label} control={({ id }) => cloneElement(node, { id })} />
+  );
   const num = (key: "x" | "y" | "count", label: string, min = -10000, max = 10000) =>
     field(
       label,
@@ -190,6 +205,8 @@ export function BatchPanel({ busy, run }: Props) {
       />,
     );
   const modes: Record<string, string> = {
+    whole: intl.formatMessage({ defaultMessage: "Whole words", description: "Exact find" }),
+    literal: intl.formatMessage({ defaultMessage: "Anywhere", description: "Exact find" }),
     position: intl.formatMessage({ defaultMessage: "Position", description: "Batch tool option" }),
     content: intl.formatMessage({ defaultMessage: "Content", description: "Batch tool option" }),
     style: intl.formatMessage({ defaultMessage: "Style", description: "Batch tool option" }),
@@ -251,9 +268,11 @@ export function BatchPanel({ busy, run }: Props) {
     const preset = {
       ...defaults,
       tool: v,
+      input: v === "serial" ? "{n}" : "",
+      y: v === "serial" ? 1 : 0,
       scope: (v === "paste"
         ? "range"
-        : v === "select" || v === "style" || v === "font" || v === "image" || v === "duplicates"
+        : v === "find" || v === "select" || v === "style" || v === "font" || v === "image" || v === "duplicates"
           ? "page"
           : "picked") as Scope,
       match: (v === "style"
@@ -263,8 +282,8 @@ export function BatchPanel({ busy, run }: Props) {
           : v === "image"
             ? ["image"]
             : ["kind"]) as Property[],
-      count: v === "widows" || v === "fit" ? 2 : 1,
-      x: v === "fit" ? 8 : v === "repeat" ? 32 : v === "resize" ? 320 : 0,
+      count: v === "serial" ? 2 : v === "widows" || v === "fit" ? 2 : 1,
+      x: v === "serial" ? 1 : v === "fit" ? 8 : v === "repeat" ? 32 : v === "resize" ? 320 : 0,
     };
     if (plan?.tool === "select" && !["swap", "gap", "join", "image", "paste", "style"].includes(v)) {
       preset.scope = s.scope;
@@ -284,45 +303,86 @@ export function BatchPanel({ busy, run }: Props) {
     update(saved);
     refresh((k) => k + 1);
   };
-  const rows = plan?.pages.flatMap((p) => p.changes.map((c) => ({ page: p.page.number, change: c }))) ?? [];
-  const filtered = base?.items.filter((t) => itemLabel(t).toLowerCase().includes(query.trim().toLowerCase())) ?? [];
-  const pickedText = ids.length
-    ? intl.formatMessage(
-        { defaultMessage: "Picked in order · {items}", description: "Batch tool control" },
-        { items: ids.map((n) => "#" + (n + 1)).join(", ") },
-      )
-    : intl.formatMessage({
-        defaultMessage: "Pick a source first. Numbers follow layer order.",
-        description: "Batch tool control",
-      });
+  // Format only the visible rows until the user asks for a text search.
+  const filtered = useMemo(() => {
+    const items = base?.items ?? [];
+    const term = query.trim().toLowerCase();
+    if (!term) return items;
+    if (/^#\d+$/.test(term)) {
+      const index = Number(term.slice(1)) - 1;
+      return items.filter((item) => item.index === index);
+    }
+    return items.filter(
+      (item) => words(item).toLowerCase().includes(term) || itemLabel(item).toLowerCase().includes(term),
+    );
+  }, [base, query]);
+  const visibleItems = useMemo(
+    () => filtered.slice(pickOffset, pickOffset + 20).map((item) => ({ item, label: itemLabel(item) })),
+    [filtered, pickOffset],
+  );
+  const pickedSet = useMemo(() => new Set(ids), [ids]);
+  const pickedText =
+    ids.length > 6
+      ? intl.formatMessage(
+          { defaultMessage: "{n} picked · first #{first}", description: "Large selection" },
+          { n: ids.length, first: ids[0] + 1 },
+        )
+      : ids.length
+        ? intl.formatMessage(
+            { defaultMessage: "Picked in order · {items}", description: "Batch tool control" },
+            { items: ids.map((n) => "#" + (n + 1)).join(", ") },
+          )
+        : intl.formatMessage({
+            defaultMessage: "Pick a source first. Numbers follow layer order.",
+            description: "Batch tool control",
+          });
   const matchTitle = intl.formatMessage(
     { defaultMessage: "Match · {list}", description: "Batch tool control" },
     { list: s.match.map((k) => propertyNames[k]).join(", ") },
   );
-  const verbs: Record<string, string> = {
-    layout: intl.formatMessage({ defaultMessage: "Fit", description: "Batch preview verb" }),
-    add: intl.formatMessage({ defaultMessage: "Add", description: "Batch preview verb" }),
-    delete: intl.formatMessage({ defaultMessage: "Delete", description: "Batch preview verb" }),
-    replace: intl.formatMessage({ defaultMessage: "Replace", description: "Batch preview verb" }),
-    move: intl.formatMessage({ defaultMessage: "Move", description: "Batch preview verb" }),
-    format: intl.formatMessage({ defaultMessage: "Format", description: "Batch preview verb" }),
-    media: intl.formatMessage({ defaultMessage: "Replace image", description: "Batch preview verb" }),
-    insert: intl.formatMessage({ defaultMessage: "Insert breaks", description: "Batch preview verb" }),
-  };
-  const changeText = (page: number, c: Batch["pages"][number]["changes"][number]) =>
-    (page ? "p" + page + " · " : "") +
-    (tool === "select" ? "" : verbs[c.formatting ? "format" : c.action] + " ") +
-    itemLabel(c.item) +
-    " · " +
-    (c.formatting?.fontSize ?? (tool === "fit" ? c.item.size : Math.round(c.item.width))) +
-    " px" +
-    (c.formatting?.color ? " · " + c.formatting.color : "");
+  const group = (label: string, keys: Tool[]) => ({
+    label,
+    options: keys.map((value) => ({ value, label: tools[value] })),
+  });
+  const groups = [
+    group(intl.formatMessage({ defaultMessage: "Find and reuse", description: "Batch group" }), [
+      "select",
+      "find",
+      "style",
+      "properties",
+      "font",
+      "image",
+      "duplicates",
+    ]),
+    group(intl.formatMessage({ defaultMessage: "Fill and copy", description: "Batch group" }), [
+      "cells",
+      "serial",
+      "paste",
+      "split",
+      "join",
+    ]),
+    group(intl.formatMessage({ defaultMessage: "Arrange", description: "Batch group" }), [
+      "move",
+      "swap",
+      "gap",
+      "width",
+      "resize",
+      "repeat",
+      "baseline",
+    ]),
+    group(intl.formatMessage({ defaultMessage: "Typeset", description: "Batch group" }), [
+      "fit",
+      "widows",
+      "justify",
+      "hyphenate",
+    ]),
+  ];
   return (
     <div inert={busy ? true : undefined}>
       <Rows spacing="2u">
         {field(
           intl.formatMessage({ defaultMessage: "Tool", description: "Batch tool control" }),
-          <Select stretch value={tool} options={options(tools)} onChange={(v) => setTool(v as Tool)} />,
+          <Select searchable stretch value={tool} options={groups} onChange={(v) => setTool(v as Tool)} />,
         )}
         {last && (
           <Button
@@ -337,13 +397,26 @@ export function BatchPanel({ busy, run }: Props) {
             {intl.formatMessage({ defaultMessage: "Repeat on new selection", description: "Batch tool control" })}
           </Button>
         )}
-        <Button stretch variant="secondary" disabled={busy} onClick={() => load(true)}>
-          {intl.formatMessage({ defaultMessage: "Use Canva selection", description: "Batch tool control" })}
-        </Button>
-        <Button stretch variant="tertiary" disabled={busy} onClick={() => load(false)}>
-          {intl.formatMessage({ defaultMessage: "Read page and pick by number", description: "Batch tool control" })}
-        </Button>
-        {base && (
+        {findAll ? (
+          <Button stretch variant="secondary" disabled={busy} onClick={() => load(false)}>
+            {base
+              ? intl.formatMessage({ defaultMessage: "Read page again", description: "Refresh active page" })
+              : intl.formatMessage({ defaultMessage: "Read page", description: "Search without selecting text" })}
+          </Button>
+        ) : (
+          <>
+            <Button stretch variant="secondary" disabled={busy} onClick={() => load(true)}>
+              {intl.formatMessage({ defaultMessage: "Use Canva selection", description: "Batch tool control" })}
+            </Button>
+            <Button stretch variant="tertiary" disabled={busy} onClick={() => load(false)}>
+              {intl.formatMessage({
+                defaultMessage: "Read page and pick by number",
+                description: "Batch tool control",
+              })}
+            </Button>
+          </>
+        )}
+        {base && !findAll && (
           <>
             <Text size="small">{pickedText}</Text>
             <Accordion>
@@ -353,7 +426,10 @@ export function BatchPanel({ busy, run }: Props) {
                 <Rows spacing="1u">
                   <TextInput
                     value={query}
-                    onChange={search}
+                    onChange={(v) => {
+                      search(v);
+                      setPickOffset(0);
+                    }}
                     placeholder={intl.formatMessage({
                       defaultMessage: "Filter by words or number",
                       description: "Batch tool control",
@@ -362,18 +438,27 @@ export function BatchPanel({ busy, run }: Props) {
                   <Button
                     variant="tertiary"
                     disabled={busy}
-                    onClick={() => pick(filtered.filter((t) => !t.locked).map((t) => t.index))}
+                    onClick={() => pick(filtered.filter((item) => !item.locked).map((item) => item.index))}
                   >
-                    {intl.formatMessage({ defaultMessage: "Pick all shown", description: "Batch tool control" })}
+                    {intl.formatMessage({
+                      defaultMessage: "Pick all matching items",
+                      description: "Batch tool control",
+                    })}
                   </Button>
                   <Button variant="tertiary" onClick={() => pick([])}>
                     {intl.formatMessage({ defaultMessage: "Clear", description: "Batch tool control" })}
                   </Button>
-                  {filtered.map((t) => (
+                  <Pager size={20} total={filtered.length} offset={pickOffset} onChange={setPickOffset} />
+                  {!filtered.length && (
+                    <Text size="small">
+                      {intl.formatMessage({ defaultMessage: "No matching items.", description: "Empty filter" })}
+                    </Text>
+                  )}
+                  {visibleItems.map(({ item: t, label }) => (
                     <Checkbox
                       key={t.index}
-                      label={itemLabel(t)}
-                      checked={ids.includes(t.index)}
+                      label={label}
+                      checked={pickedSet.has(t.index)}
                       disabled={t.locked || busy}
                       onChange={() => pick(toggle(ids, t.index))}
                     />
@@ -402,7 +487,7 @@ export function BatchPanel({ busy, run }: Props) {
             intl.formatMessage({ defaultMessage: "Pages · 2-12, 17 or odd, !3", description: "Batch tool control" }),
             <TextInput value={s.pages} onChange={(v) => update({ pages: v })} />,
           )}
-        {scope !== "picked" && tool !== "paste" && tool !== "image" && (
+        {scope !== "picked" && !findAll && tool !== "paste" && tool !== "image" && (
           <Accordion>
             <AccordionItem title={matchTitle}>
               {(
@@ -430,6 +515,55 @@ export function BatchPanel({ busy, run }: Props) {
               ))}
             </AccordionItem>
           </Accordion>
+        )}
+        {tool === "find" && (
+          <>
+            {field(
+              intl.formatMessage({ defaultMessage: "Find · case-sensitive", description: "Exact words to match" }),
+              <TextInput value={s.input} onChange={(input) => update({ input })} />,
+            )}
+            {field(
+              intl.formatMessage({ defaultMessage: "Replace with", description: "Replacement words" }),
+              <TextInput value={s.replacement ?? ""} onChange={(replacement) => update({ replacement })} />,
+            )}
+            {choices("mode", intl.formatMessage({ defaultMessage: "Match text", description: "Exact search mode" }), [
+              "literal",
+              "whole",
+            ])}
+            {!!s.input && !s.replacement && (
+              <Text size="small">
+                {intl.formatMessage({
+                  defaultMessage: "Blank replacement removes the matched text.",
+                  description: "Warn about deleting matches",
+                })}
+              </Text>
+            )}
+          </>
+        )}
+        {tool === "serial" && (
+          <>
+            {field(
+              intl.formatMessage({
+                defaultMessage: "Format · use '{'n'}' for the number",
+                description: "Sequence template",
+              }),
+              <TextInput value={s.input} onChange={(input) => update({ input })} />,
+            )}
+            {num("x", intl.formatMessage({ defaultMessage: "Start", description: "First number" }))}
+            {num("y", intl.formatMessage({ defaultMessage: "Step", description: "Number increment" }))}
+            {num(
+              "count",
+              intl.formatMessage({ defaultMessage: "Minimum digits", description: "Pad with zeros" }),
+              1,
+              12,
+            )}
+            <Text size="small">
+              {intl.formatMessage({
+                defaultMessage: "Replaces text in page order, then top to bottom and left to right.",
+                description: "Serial numbers",
+              })}
+            </Text>
+          </>
         )}
         {(tool === "properties" || tool === "style") && (
           <Rows spacing="1u">
@@ -659,65 +793,51 @@ export function BatchPanel({ busy, run }: Props) {
           <Button
             variant="secondary"
             stretch
-            disabled={busy || !ids.length}
+            disabled={busy || !base || (!ids.length && !findAll)}
             onClick={() =>
               run(async () => {
                 if (!base) throw new Error("Read the source page.");
-                const next = await previewBatch(base, ids, s, { font, images });
-                setOffset(0);
-                review(next);
-                return { ok: true, message: next.summary };
+                cache(undefined);
+                review(undefined);
+                const pages = await readBatchPages(base, s);
+                cache({ source: base, range, pages });
+                return {
+                  ok: true,
+                  message: intl.formatMessage(
+                    {
+                      defaultMessage:
+                        "{count, plural, one {# page} other {# pages}} read. Apply checks the targets again.",
+                      description: "Page refresh",
+                    },
+                    { count: pages.length },
+                  ),
+                };
               })
             }
           >
-            {intl.formatMessage({ defaultMessage: "Preview pages", description: "Batch tool control" })}
+            {cached
+              ? intl.formatMessage({ defaultMessage: "Refresh pages", description: "Read a fresh range" })
+              : intl.formatMessage({ defaultMessage: "Preview pages", description: "Batch tool control" })}
           </Button>
         )}
         {notice && <Alert tone="critical">{notice}</Alert>}
         {plan && (
-          <Rows spacing="1u">
-            <Text>{plan.summary}</Text>
-            {tool === "select" && !!plan.total && (
-              <Text size="small">
-                {intl.formatMessage({
-                  defaultMessage: "Choose a tool above to use these matches. Swap, join and spacing use your picks.",
-                  description: "How to use the filtered targets",
-                })}
-              </Text>
-            )}
-            {rows.slice(offset, offset + 5).map(({ page, change: c }, i) => (
-              <Text size="small" key={i}>
-                {changeText(page, c)}
-              </Text>
-            ))}
-            {rows.length > 5 && (
-              <Button variant="tertiary" onClick={() => setOffset(offset + 5 >= rows.length ? 0 : offset + 5)}>
-                {offset + 5 >= rows.length
-                  ? intl.formatMessage({ defaultMessage: "First five", description: "Batch tool control" })
-                  : intl.formatMessage({ defaultMessage: "Next five", description: "Batch tool control" })}
-              </Button>
-            )}
-            {tool !== "select" && (
-              <Button
-                variant="primary"
-                stretch
-                disabled={busy || !plan.total}
-                onClick={() =>
-                  run(async () => {
-                    if (!base) throw new Error("Read the source page.");
-                    const result = await commitBatch(plan, base);
-                    setLast(s);
-                    read(undefined);
-                    pick([]);
-                    review(undefined);
-                    return result;
-                  })
-                }
-              >
-                {intl.formatMessage({ defaultMessage: "Apply", description: "Batch tool control" })}
-              </Button>
-            )}
-          </Rows>
+          <BatchReview
+            plan={plan}
+            busy={busy}
+            apply={(effective) =>
+              run(async () => {
+                if (!base) throw new Error("Read the source page.");
+                const result = await commitBatch(effective, base);
+                setLast(s);
+                read(undefined);
+                pick([]);
+                review(undefined);
+                cache(undefined);
+                return result;
+              })
+            }
+          />
         )}
         <Accordion>
           <AccordionItem
@@ -735,7 +855,10 @@ export function BatchPanel({ busy, run }: Props) {
                 disabled={busy}
                 onClick={() =>
                   run(async () => {
-                    localStorage.setItem("cta-tool-1-" + tool, JSON.stringify({ ...s, input: "" }));
+                    localStorage.setItem(
+                      "cta-tool-1-" + tool,
+                      JSON.stringify({ ...s, input: tool === "serial" ? "{n}" : "", replacement: "" }),
+                    );
                     return { ok: true, message: "Settings saved." };
                   })
                 }

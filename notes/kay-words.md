@@ -25,3 +25,5 @@
 > Then all the tools you picked and already exist, build them a 100x.
 >
 > I'll give you Canva dev access later.
+
+> Double check. See areas that lack polish. See what can naturally be added. See how much more we can squeeze in terms of performance! Let's fucking go. Time to 100x this.

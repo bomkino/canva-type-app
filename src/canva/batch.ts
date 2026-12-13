@@ -14,6 +14,8 @@ import type { Font, ImageRef } from "@canva/asset";
 import { WEIGHTS, measurer, specFor } from "../fonts/loader";
 import {
   batchMatch,
+  literalEdits,
+  serialText,
   duplicates,
   firstBaseline,
   order,
@@ -29,7 +31,7 @@ import { fontName } from "./page";
 import { hasOurs, stripOurs } from "../engine/markers";
 import { hasFields } from "../engine/fields";
 import { hasTabRuns } from "../engine/tabs";
-import { widowBreaks, dictionaryBreaks } from "../engine/composition";
+import { widowBreaks, compileDictionary } from "../engine/composition";
 
 type Content =
   | { type: "text"; regions: TextRegion[] }
@@ -85,6 +87,8 @@ export type Tool =
   | "widows"
   | "justify"
   | "hyphenate"
+  | "find"
+  | "serial"
   | "move";
 export type Settings = {
   tool: Tool;
@@ -98,6 +102,7 @@ export type Settings = {
   count: number;
   anchor: Anchor;
   input: string;
+  replacement?: string;
 };
 export const defaults: Settings = {
   tool: "select",
@@ -111,11 +116,12 @@ export const defaults: Settings = {
   count: 1,
   anchor: "top left",
   input: "",
+  replacement: "",
 };
 
 type Change = {
   index: number;
-  action: "layout" | "add" | "replace" | "delete" | "move" | "format" | "media" | "insert";
+  action: "copy" | "layout" | "add" | "replace" | "delete" | "move" | "format" | "media" | "insert";
   item: Item;
   formatting?: RichtextFormatting;
   inserts?: { index: number; text: string; length: number }[];
@@ -204,7 +210,12 @@ export async function currentSheet() {
   if (!sheet || sheet.locked) throw new Error("Open an unlocked, fixed layout page.");
   return sheet;
 }
-export const words = (item: Item) => (item.data.type === "text" ? item.data.regions.map((r) => r.text).join("") : "");
+export const words = (item: Item) =>
+  item.data.type !== "text"
+    ? ""
+    : item.data.regions.length === 1
+      ? item.data.regions[0].text
+      : item.data.regions.map((r) => r.text).join("");
 export const itemLabel = (t: Item) =>
   "#" +
   (t.index + 1) +
@@ -219,33 +230,51 @@ export const itemLabel = (t: Item) =>
   Math.round(t.top) +
   ")";
 export function fromSelection(sheet: Sheet, selected: string[], images: string[]) {
-  const ids: number[] = [];
-  for (const value of [...selected.map((text) => ({ text })), ...images.map((image) => ({ image }))]) {
-    const found = sheet.items.filter((t) =>
-      "image" in value ? t.image === value.image : t.kind === "text" && words(t) === value.text,
-    );
-    if (found.length !== 1 || found[0].locked || ids.includes(found[0].index))
-      throw new Error("Ambiguous or locked selection. Pick items by number instead.");
-    ids.push(found[0].index);
+  // Only index requested keys. A second occurrence, even locked, is ambiguous.
+  const texts = new Map<string, number>();
+  const pictures = new Map<string, number>();
+  for (const text of selected) texts.set(text, -1);
+  for (const image of images) pictures.set(image, -1);
+  const remember = (index: Map<string, number>, key: string, item: Item) => {
+    const prior = index.get(key);
+    if (prior !== undefined) index.set(key, prior === -1 && !item.locked ? item.index : -2);
+  };
+  for (const item of sheet.items) {
+    if (texts.size && item.kind === "text") remember(texts, words(item), item);
+    if (pictures.size && item.image) remember(pictures, item.image, item);
   }
+  const ids: number[] = [];
+  const take = (index: Map<string, number>, keys: string[]) => {
+    for (const key of keys) {
+      const id = index.get(key);
+      if (id === undefined || id < 0) throw new Error("Ambiguous or locked selection. Pick items by number instead.");
+      ids.push(id);
+      index.delete(key);
+    }
+  };
+  take(texts, selected);
+  take(pictures, images);
   return ids;
 }
 function textRegions(t: Item, editing = false) {
   if (t.data.type !== "text") throw new Error("Pick text boxes only.");
+  if (!editing) return t.data.regions;
+  const text = words(t);
   if (
-    editing &&
-    (hasOurs(words(t)) ||
-      hasFields(words(t)) ||
-      hasTabRuns(words(t)) ||
-      /[\u2060-\u2064]/.test(words(t)) ||
-      t.data.regions.some((r) => r.formatting?.listLevel))
+    hasOurs(text) ||
+    hasFields(text) ||
+    hasTabRuns(text) ||
+    /[\u2060-\u2064]/.test(text) ||
+    t.data.regions.some((r) => r.formatting?.listLevel)
   )
     throw new Error("Use plain, unthreaded text without fields or lists.");
   return t.data.regions;
 }
 function single(t: Item, editing = false) {
   const regions = textRegions(t, editing);
-  if (!regions.length || regions.some((r) => JSON.stringify(r.formatting) !== JSON.stringify(regions[0].formatting)))
+  if (regions.length === 1) return regions[0].formatting ?? {};
+  const first = JSON.stringify(regions[0]?.formatting);
+  if (!regions.length || regions.some((r) => JSON.stringify(r.formatting) !== first))
     throw new Error("This operation needs one uniform style per box.");
   return regions[0].formatting ?? {};
 }
@@ -256,8 +285,7 @@ function nativeCopy(t: Item, adding = false) {
   if (t.image && !adding)
     throw new Error("Canva cannot reproduce image crops in a new box. Use Replace image for existing frames.");
 }
-async function measured(t: Item) {
-  const f = single(t, true);
+async function measureStyle(f: RichtextFormatting) {
   const { spec, exact } = await specFor({ ...f, fontSize: f.fontSize ?? 24, fontName: await fontName(f.fontRef) });
   if (!exact) throw new Error("Add the original font under Look before measuring.");
   const ctx = measurer(),
@@ -299,12 +327,25 @@ export async function planBatch(
   if ((s.scope === "picked" || s.scope === "page") && (pages.length !== 1 || !sameSheet(base, pages[0])))
     throw new Error("Source changed. Read the page again.");
   if (["swap", "gap", "join"].includes(s.tool) && s.scope !== "picked") throw new Error("Pick items on one page.");
-  const targets = new Map(base.items.map((t) => [t.index, t]));
+  const targets = new Map<number, Item>();
+  if (ids.length) for (const t of base.items) targets.set(t.index, t);
   const pick = ids.map((i) => targets.get(i));
-  if (!pick.length || pick.some((t) => !t || t.locked)) throw new Error("Choose an unlocked source item.");
+  const findAll = s.tool === "find" && s.scope !== "picked" && !ids.length;
+  if ((!pick.length && !findAll) || pick.some((t) => !t || t.locked))
+    throw new Error("Choose an unlocked source item.");
   if (new Set(ids).size !== ids.length) throw new Error("Pick each item once.");
   const selected = pick as Item[],
     source = selected[0];
+  const metrics = new Map<string, ReturnType<typeof measureStyle>>();
+  const measured = (t: Item) => {
+    const f = single(t, true);
+    const key = JSON.stringify([f.fontRef, f.fontSize, f.fontStyle, f.fontWeight, f.letterSpacingEm, f.lineHeightEm]);
+    const hit = metrics.get(key);
+    if (hit) return hit;
+    const pending = measureStyle(f);
+    metrics.set(key, pending);
+    return pending;
+  };
   const plans: PagePlan[] = [];
   let ignored = 0,
     total = 0,
@@ -338,17 +379,25 @@ export async function planBatch(
       aliases.set(item.image, ref);
     });
   }
-  const all = pages.flatMap((p) => (p.locked ? [] : p.items));
   const eligible =
-    tool === "width" && s.scope !== "picked" ? batchMatch(all, source, s.match).filter((t) => !t.locked) : selected;
+    tool === "width" && (mode === "widest" || mode === "narrowest") && s.scope !== "picked"
+      ? batchMatch(
+          pages.flatMap((p) => (p.locked ? [] : p.items)),
+          source,
+          s.match,
+        ).filter((t) => !t.locked)
+      : selected;
+  const breaks = tool === "hyphenate" ? compileDictionary(s.input) : undefined;
   const width =
-    mode === "widest"
-      ? Math.max(...eligible.map((t) => t.width))
-      : mode === "narrowest"
-        ? Math.min(...eligible.map((t) => t.width))
-        : mode === "exact"
-          ? x
-          : source.width;
+    tool !== "width"
+      ? 0
+      : mode === "widest"
+        ? eligible.reduce((w, t) => Math.max(w, t.width), -Infinity)
+        : mode === "narrowest"
+          ? eligible.reduce((w, t) => Math.min(w, t.width), Infinity)
+          : mode === "exact"
+            ? x
+            : source.width;
   for (const page of pages) {
     if (page.locked) {
       ignored += page.items.length + page.ignored;
@@ -361,19 +410,22 @@ export async function planBatch(
       inserts?: Change["inserts"],
       formatting?: RichtextFormatting,
     ) => {
-      if (++total > 10000) throw new Error("Over 10,000 edits. Use a smaller range.");
+      total += inserts?.length ?? 1;
+      if (total > 10000) throw new Error("Over 10,000 edits. Use a smaller range.");
       changes.push({ action, index: item.index, item, inserts, formatting });
     };
-    ignored += page.ignored + page.items.filter((t) => t.locked).length;
     const free = page.items.filter((t) => !t.locked);
+    ignored += page.ignored + page.items.length - free.length;
     const found =
       s.scope === "picked"
         ? selected
-        : tool === "image"
-          ? free.filter((t) => t.image && aliases.has(t.image))
-          : tool === "paste"
-            ? []
-            : batchMatch(free, source, s.match);
+        : findAll
+          ? free.filter((t) => t.kind === "text")
+          : tool === "image"
+            ? free.filter((t) => t.image && aliases.has(t.image))
+            : tool === "paste"
+              ? []
+              : batchMatch(free, source, s.match);
     const same = (t: Item) => base.id === page.id && t.index === source.index;
     const replace = (t: Item, w: number, h: number) => {
       nativeCopy(t);
@@ -419,7 +471,7 @@ export async function planBatch(
       ignored += found.length - safe.length;
       for (const t of duplicates(safe, ({ index, ...rest }) => JSON.stringify(rest))) put("delete", t);
     } else
-      for (const t of tool === "cells" ? order(found) : found) {
+      for (const t of tool === "cells" || tool === "serial" ? order(found) : found) {
         switch (tool) {
           case "select":
             put("move", t);
@@ -461,8 +513,8 @@ export async function planBatch(
             break;
           }
           case "cells": {
-            const formatting = single(t, true);
             if (continuous && !remaining) break;
+            const formatting = single(t, true);
             let text: string;
             if (continuous) {
               const { spec, ctx } = await measured(t);
@@ -501,8 +553,8 @@ export async function planBatch(
           case "font": {
             if (!assets.font || !source.font) throw new Error("Choose a source with one font and a replacement.");
             const font = assets.font;
-            const regions = textRegions(t);
             if (t.font !== source.font) break;
+            const regions = textRegions(t);
             const changed = regions.map((r) => {
               const f = r.formatting ?? {};
               const old = f.fontWeight ?? "normal";
@@ -511,11 +563,18 @@ export async function planBatch(
                 throw new Error("Missing " + weight + " " + (f.fontStyle ?? "normal") + " in " + font.name + ".");
               return { ...r, formatting: { ...f, fontRef: font.ref, fontWeight: weight } };
             });
-            put("format", textWith(t, changed));
+            if (
+              changed.some(
+                (r, i) =>
+                  r.formatting.fontRef !== regions[i].formatting?.fontRef ||
+                  r.formatting.fontWeight !== (regions[i].formatting?.fontWeight ?? "normal"),
+              )
+            )
+              put("format", textWith(t, changed));
             break;
           }
           case "justify":
-            textRegions(t, true);
+            if (textRegions(t, true).every((r) => r.formatting?.textAlign === "justify")) break;
             put(
               "format",
               textWith(
@@ -569,9 +628,50 @@ export async function planBatch(
             });
             break;
           }
+          case "find": {
+            if (t.kind !== "text") break;
+            const text = words(t);
+            const inserts = literalEdits(text, s.input, s.replacement ?? "", mode === "whole", 10000 - total);
+            if (!inserts.length) break;
+            const regions = textRegions(t, true);
+            // Mixed styles remain untouched outside the matched span. A match
+            // crossing two different styles has no unambiguous replacement.
+            let stop = 0,
+              j = inserts.length - 1;
+            for (const region of regions) {
+              stop += region.text.length;
+              while (j >= 0 && inserts[j].index < stop) {
+                if (inserts[j].index + inserts[j].length > stop)
+                  throw new Error("Match crosses styles in " + itemLabel(t) + ". Narrow the search.");
+                j--;
+              }
+            }
+            if (!s.replacement?.trim()) {
+              let end = text.length;
+              // Backwards ranges are disjoint. Only inspect the surviving text.
+              let empty = true;
+              for (const hit of inserts) {
+                if (text.slice(hit.index + hit.length, end).trim()) {
+                  empty = false;
+                  break;
+                }
+                end = hit.index;
+              }
+              if (empty && !text.slice(0, end).trim()) throw new Error("Replacement would empty " + itemLabel(t) + ".");
+            }
+            put("copy", t, inserts);
+            break;
+          }
+          case "serial": {
+            const value = serialText(s.input, x, y, count, cell++);
+            single(t, true);
+            const text = words(t);
+            if (value !== text) put("copy", t, [{ index: 0, length: text.length, text: value }]);
+            break;
+          }
           case "hyphenate": {
             textRegions(t, true);
-            const inserts = dictionaryBreaks(words(t), s.input);
+            const inserts = breaks?.(words(t)) ?? [];
             if (inserts.length) put("insert", t, inserts);
             break;
           }
@@ -589,6 +689,27 @@ export async function planBatch(
   }
   if (remaining) throw new Error("Story does not fit. Add boxes or increase lines per box.");
   if (tool === "cells" && cell !== cells.length) throw new Error("Cell count differs from target count.");
+  return summarize(tool, s.scope, plans, ignored);
+}
+
+// This is only for independent per-box changes. Joins, swaps, cell order
+// and numbered series must stay intact as a unit.
+export function excludeChanges(batch: Batch, excluded: Set<string>) {
+  if (!excluded.size) return batch;
+  if (batch.tool !== "find") throw new Error("This tool requires all changes.");
+  const plans = batch.pages
+    .map((p) => ({ ...p, changes: p.changes.filter((c) => !excluded.has(changeKey(p.page, c.index))) }))
+    .filter((p) => p.changes.length);
+  return summarize(batch.tool, batch.scope, plans, batch.ignored);
+}
+export const changeKey = (page: Sheet, index: number) => page.id + "|" + index;
+
+function summarize(tool: Tool, scope: Scope, plans: PagePlan[], ignored: number): Batch {
+  const total = plans.reduce((acc, p) => acc + p.changes.length, 0);
+  const hits =
+    tool === "find"
+      ? plans.reduce((acc, p) => acc + p.changes.reduce((n, c) => n + (c.inserts?.length ?? 0), 0), 0)
+      : 0;
   const what = tool === "select" ? (total === 1 ? " match" : " matches") : total === 1 ? " edit" : " edits";
   const skipped = ignored ? " " + ignored + " locked or unsupported skipped." : "";
   const crops = plans.some((p) => p.changes.some((c) => c.item.image && (c.action === "add" || c.action === "media")))
@@ -597,10 +718,18 @@ export async function planBatch(
   return {
     tool,
     pages: plans,
-    scope: s.scope,
+    scope,
     total,
     ignored,
-    summary: total + what + " on " + plans.length + (plans.length === 1 ? " page." : " pages.") + skipped + crops,
+    summary:
+      (hits ? hits + (hits === 1 ? " occurrence · " : " occurrences · ") : "") +
+      total +
+      what +
+      " on " +
+      plans.length +
+      (plans.length === 1 ? " page." : " pages.") +
+      skipped +
+      crops,
   };
 }
 
@@ -656,7 +785,7 @@ export function applyPage(plan: PagePlan, page: D.AbsolutePage, h: D.PageHelpers
     } else if (action === "layout" && el.type === "text" && item.size) {
       if (!applyLaid(el.text, words(item))) throw new Error("Could not fit this text.");
       el.text.formatParagraph({ index: 0, length: el.text.readPlaintext().length }, { fontSize: item.size });
-    } else if (action === "insert" && inserts && el.type === "text") {
+    } else if ((action === "insert" || action === "copy") && inserts && el.type === "text") {
       for (const { index: at, length, text } of inserts) el.text.replaceText({ index: at, length }, text);
     } else if (action === "format" && el.type === "text" && item.data.type === "text") {
       let at = 0;
@@ -674,8 +803,9 @@ export function applyPage(plan: PagePlan, page: D.AbsolutePage, h: D.PageHelpers
   }
 }
 
-const sameSheet = (a: Sheet, b: Sheet) => JSON.stringify({ ...a, number: 0 }) === JSON.stringify({ ...b, number: 0 });
-export async function previewBatch(base: Sheet, ids: number[], s: Settings, assets: Inputs = {}) {
+const sameSheet = (a: Sheet, b: Sheet) =>
+  a === b || JSON.stringify({ ...a, number: 0 }) === JSON.stringify({ ...b, number: 0 });
+export async function readBatchPages(base: Sheet, s: Settings) {
   if (!sameSheet(base, await currentSheet())) throw new Error("Source changed. Read this page again.");
   const pages: Sheet[] = [];
   if (s.scope === "picked" || s.scope === "page") pages.push(base);
@@ -693,7 +823,7 @@ export async function previewBatch(base: Sheet, ids: number[], s: Settings, asse
         if (result.status === "skipped") throw new Error("Could not open page " + n + ".");
       }
     });
-  return planBatch(base, ids, s, pages, assets);
+  return pages;
 }
 
 export async function commitBatch(batch: Batch, base: Sheet) {

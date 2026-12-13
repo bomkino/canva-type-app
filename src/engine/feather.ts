@@ -29,7 +29,7 @@ export type FeatherSpec = {
   color2?: string;
   /** How far across the picture the fade reaches, 0..1 (0.55 default). */
   reach: number;
-  offset?:number;
+  offset?: number;
   /** 0 = crisp transition, 1 = very long soft one. */
   softness: number;
   /** Also melt the other picture edges into the colour, 0..1. */
@@ -44,7 +44,14 @@ export type FeatherSpec = {
   seed?: number;
 };
 
-export const DEFAULT_FEATHER: Omit<FeatherSpec, "from" | "color"> = { reach: 0.6, softness: 0.65, edges: 0.6, protect: 0.85, warp: 0.35, grain: 0.18 };
+export const DEFAULT_FEATHER: Omit<FeatherSpec, "from" | "color"> = {
+  reach: 0.6,
+  softness: 0.65,
+  edges: 0.6,
+  protect: 0.85,
+  warp: 0.35,
+  grain: 0.18,
+};
 
 const smoother = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * t * (t * (t * 6 - 15) + 10));
 
@@ -62,7 +69,8 @@ function noise1(seed: number) {
   // smooth 1-D noise from a few sines with random phases
   const r = rng(seed * 101 + 3);
   const ph = [r(), r(), r()].map((x) => x * Math.PI * 2);
-  return (u: number) => (Math.sin(u * 5.1 + ph[0]) * 0.55 + Math.sin(u * 11.3 + ph[1]) * 0.3 + Math.sin(u * 23.7 + ph[2]) * 0.15);
+  return (u: number) =>
+    Math.sin(u * 5.1 + ph[0]) * 0.55 + Math.sin(u * 11.3 + ph[1]) * 0.3 + Math.sin(u * 23.7 + ph[2]) * 0.15;
 }
 
 /**
@@ -85,33 +93,46 @@ export function findSubject(data: Uint8ClampedArray, w: number, h: number): Subj
         sal[i] = data[i * 4 + 3] / 255;
         continue;
       }
-      const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2];
+      const r = data[i * 4],
+        g = data[i * 4 + 1],
+        b = data[i * 4 + 2];
       const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
       const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
       const skin = cb > 77 && cb < 127 && cr > 135 && cr < 173 && lum[i] > 40 ? 1 : 0;
       const gx = x > 0 && x < w - 1 ? Math.abs(lum[i + 1] - lum[i - 1]) : 0;
       const gy = y > 0 && y < h - 1 ? Math.abs(lum[i + w] - lum[i - w]) : 0;
       const detail = Math.min(1, (gx + gy) / 60);
-      const dx = x / w - 0.5, dy = y / h - 0.45;
+      const dx = x / w - 0.5,
+        dy = y / h - 0.45;
       const centre = Math.exp(-(dx * dx + dy * dy) / 0.18);
       sal[i] = (skin * 1.6 + detail * 0.6) * (0.45 + 0.55 * centre);
     }
-  // blur a little so the subject is a soft region, not specks
+  // Two box blurs. Slide one sum per column, then one across the row.
+  // Divide only once, using the clipped footprint along the edges.
   const blur = (src: Float32Array) => {
     const out = new Float32Array(n);
     const rad = Math.max(1, Math.round(w / 32));
-    for (let y = 0; y < h; y++)
+    const sums = new Float64Array(w);
+    for (let y = 0; y < Math.min(rad, h); y++) {
+      for (let x = 0; x < w; x++) sums[x] += src[y * w + x];
+    }
+    for (let y = 0; y < h; y++) {
+      const above = y - rad - 1,
+        below = y + rad;
+      const rows = Math.min(h, below + 1) - Math.max(0, above + 1);
       for (let x = 0; x < w; x++) {
-        let s = 0, c = 0;
-        for (let v = -rad; v <= rad; v++)
-          for (let u = -rad; u <= rad; u++) {
-            const xx = x + u, yy = y + v;
-            if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
-            s += src[yy * w + xx];
-            c++;
-          }
-        out[y * w + x] = s / c;
+        if (above >= 0) sums[x] -= src[above * w + x];
+        if (below < h) sums[x] += src[below * w + x];
       }
+      let sum = 0;
+      for (let x = 0; x < Math.min(rad, w); x++) sum += sums[x];
+      for (let x = 0; x < w; x++) {
+        if (x > rad) sum -= sums[x - rad - 1];
+        if (x + rad < w) sum += sums[x + rad];
+        const cols = Math.min(w, x + rad + 1) - Math.max(0, x - rad);
+        out[y * w + x] = sum / (cols * rows);
+      }
+    }
     return out;
   };
   const soft = isCutout ? sal : blur(blur(sal));
@@ -119,8 +140,13 @@ export function findSubject(data: Uint8ClampedArray, w: number, h: number): Subj
   for (let i = 0; i < n; i++) max = Math.max(max, soft[i]);
   if (max <= 0) return { cx: 0.5, cy: 0.45, box: { x0: 0.3, y0: 0.2, x1: 0.7, y1: 0.8 }, confidence: 0 };
   const mask = new Float32Array(n);
-  let sx = 0, sy = 0, sw = 0;
-  let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
+  let sx = 0,
+    sy = 0,
+    sw = 0;
+  let x0 = 1,
+    y0 = 1,
+    x1 = 0,
+    y1 = 0;
   const thr = isCutout ? 0.5 : 0.35;
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
@@ -152,7 +178,8 @@ export function findSubject(data: Uint8ClampedArray, w: number, h: number): Subj
 /** The side with the most room away from the subject (or toward the text, if given). */
 export function bestSide(sub: Subject, textAt?: { x: number; y: number }): Dir {
   if (textAt) {
-    const dx = textAt.x - sub.cx, dy = textAt.y - sub.cy;
+    const dx = textAt.x - sub.cx,
+      dy = textAt.y - sub.cy;
     if (Math.abs(dx) * 1.2 >= Math.abs(dy)) return dx >= 0 ? "right" : "left";
     return dy >= 0 ? "bottom" : "top";
   }
@@ -167,7 +194,10 @@ export function bestSide(sub: Subject, textAt?: { x: number; y: number }): Dir {
 
 /** Average colour of the picture's band on one side, darkened a touch: a colour the picture already "wants" to melt into. */
 export function edgeColour(data: Uint8ClampedArray, w: number, h: number, side: Dir): string {
-  let L = 0, A = 0, B = 0, c = 0;
+  let L = 0,
+    A = 0,
+    B = 0,
+    c = 0;
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
       const u = side === "left" ? x / w : side === "right" ? 1 - x / w : side === "top" ? y / h : 1 - y / h;
@@ -184,7 +214,13 @@ export function edgeColour(data: Uint8ClampedArray, w: number, h: number, side: 
   // a little deeper and calmer than the edge itself, so text reads on it
   const lab: [number, number, number] = [(L / c) * 0.82, (A / c) * 0.85, (B / c) * 0.85];
   const [r, g, b] = oklabToRgb(lab);
-  return "#" + [r, g, b].map((v) => Math.round(v).toString(16).padStart(2, "0")).join("").toUpperCase();
+  return (
+    "#" +
+    [r, g, b]
+      .map((v) => Math.round(v).toString(16).padStart(2, "0"))
+      .join("")
+      .toUpperCase()
+  );
 }
 
 /** Render the overlay (RGBA, w × h = the picture's aspect). */
@@ -197,7 +233,14 @@ export function renderFeather(spec: FeatherSpec, w: number, h: number, sub?: Sub
   let reach = Math.max(0.05, Math.min(1, spec.reach));
   if (sub && sub.confidence > 0.2 && spec.protect > 0) {
     // stop the fade just short of the subject's near edge (faces stay whole)
-    const near = spec.from === "left" ? sub.box.x0 : spec.from === "right" ? 1 - sub.box.x1 : spec.from === "top" ? sub.box.y0 : 1 - sub.box.y1;
+    const near =
+      spec.from === "left"
+        ? sub.box.x0
+        : spec.from === "right"
+          ? 1 - sub.box.x1
+          : spec.from === "top"
+            ? sub.box.y0
+            : 1 - sub.box.y1;
     const limit = Math.max(0.22, near + 0.12);
     reach = Math.min(reach, reach + (limit - reach) * Math.min(1, sub.confidence * 1.5 * spec.protect));
   }
@@ -208,30 +251,51 @@ export function renderFeather(spec: FeatherSpec, w: number, h: number, sub?: Sub
   const warp = Math.max(0, Math.min(1, spec.warp));
   const grain = Math.max(0, Math.min(1, spec.grain));
   const solidUntil = reach * (1 - soft); // fully solid from the edge up to here
+  const horizontal = spec.from === "left" || spec.from === "right";
+  const alongLength = horizontal ? h : w;
+  const bend = Float64Array.from({ length: alongLength }, (_, i) => (warp ? wob(i / alongLength) * 0.06 * warp : 0));
+  const band = 0.04 + edges * 0.22;
+  const md = Math.min(w, h);
+  const { left = true, right = true, top = true, bottom = true } = spec.melt ?? {};
+  const rgb = oklabToRgb(c1);
+  const same = !spec.color2 || spec.color === spec.color2;
+  const far = same ? rgb : oklabToRgb(c2);
+  const spread = Math.max(0.02, reach - solidUntil);
   for (let y = 0; y < h; y++) {
+    const ny = y / h;
+    const verticalEdge = Math.min(top ? y : 1e9, bottom ? h - 1 - y : 1e9);
     for (let x = 0; x < w; x++) {
-      const nx = x / w, ny = y / h;
-      // distance from the colour's side, 0 at that edge, 1 at the far edge
+      const nx = x / w;
       let d = spec.from === "left" ? nx : spec.from === "right" ? 1 - nx : spec.from === "top" ? ny : 1 - ny;
-      const along = spec.from === "left" || spec.from === "right" ? ny : nx;
-      d -= spec.offset??0;
-      d += wob(along) * 0.06 * warp + wob(along * 2.7 + d * 1.3 + 4) * 0.025 * warp;
-      let a = 1 - smoother((d - solidUntil) / Math.max(0.02, reach - solidUntil));
-      // melt the other edges a little, so the picture sits in the colour like a print in ink
-      if (edges > 0) {
-        const band = 0.04 + edges * 0.22;
-        const on = (k: Dir) => spec.melt?.[k] ?? true;
-        const md = Math.min(w, h);
-        const e = Math.min(on("left") ? x : 1e9, on("right") ? w - 1 - x : 1e9, on("top") ? y : 1e9, on("bottom") ? h - 1 - y : 1e9) / md;
-        const wv = 1 + wob(nx * 0.7 + ny * 1.3 + 9) * 0.25 * warp;
-        a = Math.max(a, 1 - smoother(e / (band * wv)));
+      d -= spec.offset ?? 0;
+      // The second wave can displace at most 0.025 * warp. Beyond both
+      // transitions every downstream curve is constant, so skip its sines.
+      if (warp > 0) {
+        const shift = bend[horizontal ? y : x];
+        const lower = same ? solidUntil * 0.6 : 0;
+        const upper = Math.max(reach, solidUntil + spread, solidUntil * 0.6 + 0.02);
+        if (d + shift - 0.025 * warp > upper || d + shift + 0.025 * warp < lower) d += shift;
+        else d += shift + wob((horizontal ? ny : nx) * 2.7 + d * 1.3 + 4) * 0.025 * warp;
+      }
+      let a = 1 - smoother((d - solidUntil) / spread);
+      if (edges > 0 && a < 1) {
+        const e = Math.min(left ? x : 1e9, right ? w - 1 - x : 1e9, verticalEdge) / md;
+        if (e < band * (1 + 0.25 * warp)) {
+          const wv = warp ? 1 + wob(nx * 0.7 + ny * 1.3 + 9) * 0.25 * warp : 1;
+          a = Math.max(a, 1 - smoother(e / (band * wv)));
+        }
       }
       // keep the subject clear
-      if (protect > 0 && sub) {
+      if (protect > 0 && sub && a > 0 && d > solidUntil * 0.6) {
         let s: number;
-        if (sub.mask && sub.mw && sub.mh) s = sub.mask[Math.min(sub.mh - 1, Math.floor(ny * sub.mh)) * sub.mw + Math.min(sub.mw - 1, Math.floor(nx * sub.mw))];
+        if (sub.mask && sub.mw && sub.mh)
+          s =
+            sub.mask[
+              Math.min(sub.mh - 1, Math.floor(ny * sub.mh)) * sub.mw + Math.min(sub.mw - 1, Math.floor(nx * sub.mw))
+            ];
         else {
-          const bx = Math.max(sub.box.x0 - nx, 0, nx - sub.box.x1), by = Math.max(sub.box.y0 - ny, 0, ny - sub.box.y1);
+          const bx = Math.max(sub.box.x0 - nx, 0, nx - sub.box.x1),
+            by = Math.max(sub.box.y0 - ny, 0, ny - sub.box.y1);
           s = Math.exp(-(bx * bx + by * by) / 0.004);
         }
         // the solid band by the text always stays solid; protection works in the fade
@@ -239,9 +303,15 @@ export function renderFeather(spec: FeatherSpec, w: number, h: number, sub?: Sub
         a *= 1 - protect * s * inFade;
       }
       // colour: main colour near the edge, second colour further in (or the other way for a glow)
-      const u = smoother(Math.min(1, Math.max(0, d / Math.max(0.05, reach))));
-      const lab: [number, number, number] = [c1[0] + (c2[0] - c1[0]) * u, c1[1] + (c2[1] - c1[1]) * u, c1[2] + (c2[2] - c1[2]) * u];
-      const [r, g, b] = oklabToRgb(lab);
+      let colour = rgb;
+      if (!same && d > 0) {
+        if (d >= reach) colour = far;
+        else {
+          const u = smoother(d / reach);
+          colour = oklabToRgb([c1[0] + (c2[0] - c1[0]) * u, c1[1] + (c2[1] - c1[1]) * u, c1[2] + (c2[2] - c1[2]) * u]);
+        }
+      }
+      const [r, g, b] = colour;
       const n = (rand() + rand() - 1) * (1.2 + grain * 14);
       const i = (y * w + x) * 4;
       out[i] = r + n;

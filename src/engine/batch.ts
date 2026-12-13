@@ -114,3 +114,37 @@ export function batchMatch<T extends object>(items: T[], source: T, attributes: 
     throw new Error("Pick a property present on the source.");
   return items.filter((item) => attributes.every((k) => item[k] === source[k]));
 }
+
+// Find immutable UTF-16 ranges first. Backwards edits keep the remaining
+// offsets stable and never re-match text we just inserted.
+export function literalEdits(source: string, find: string, replace: string, whole: boolean, limit = 10000) {
+  if (!find.length) throw new Error("Enter text to find.");
+  if (/[\r\n\u200B\u2028\u2029\u2060-\u2064]/.test(find + replace)) throw new Error("Use plain text on one line.");
+  const edits: { index: number; length: number; text: string }[] = [];
+  if (find === replace) return edits;
+  const part = /[\p{L}\p{N}\p{M}_]/u;
+  for (let i = source.indexOf(find); i >= 0;) {
+    const end = i + find.length;
+    if (
+      !whole ||
+      (!part.test(Array.from(source.slice(Math.max(0, i - 2), i)).pop() ?? "") &&
+        !part.test(Array.from(source.slice(end, end + 2))[0] ?? ""))
+    ) {
+      if (edits.length >= limit) throw new Error("Over 10,000 edits. Use a smaller range.");
+      edits.push({ index: i, length: find.length, text: replace });
+      i = source.indexOf(find, end);
+    } else i = source.indexOf(find, i + 1);
+  }
+  return edits.reverse();
+}
+
+export function serialText(pattern: string, start: number, increment: number, digits: number, index: number) {
+  const number = start + increment * index;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(increment) || !increment || !Number.isSafeInteger(number))
+    throw new Error("Use whole numbers and a nonzero step.");
+  if (!Number.isInteger(digits) || digits < 1 || digits > 12) throw new Error("Choose 1–12 digits.");
+  if (!pattern.includes("{n}") || /[\r\n\u200B\u2028\u2029\u2060-\u2064]/.test(pattern))
+    throw new Error("Include {n} for the number.");
+  const label = (number < 0 ? "-" : "") + String(Math.abs(number)).padStart(digits, "0");
+  return pattern.split("{n}").join(label);
+}

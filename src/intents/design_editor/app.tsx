@@ -33,7 +33,7 @@ import {
 import { selection } from "@canva/design";
 import { useIntl } from "react-intl";
 import type { IntlShape } from "react-intl";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as styles from "styles/components.css";
 import type { FlowSettings, Report, StandOutOptions, TidyKind } from "../../canva/actions";
 import {
@@ -122,7 +122,7 @@ const sides = (intl: IntlShape): { value: FlowSettings["side"]; label: string }[
 ];
 
 /** Translated names for the engine's rule lists (the engine stays text-free of i18n). */
-const cleanupText = (intl: IntlShape): Record<string, [string, string]> => ({
+const cleanupText = (intl: IntlShape): Record<CleanupId, [string, string]> => ({
   quotes: [intl.formatMessage({ defaultMessage: "Curly quotes", description: "Name of a text clean-up rule" }), intl.formatMessage({ defaultMessage: "\"Hi\" \u2192 \u201cHi\u201d, it''s \u2192 it\u2019s", description: "Example of what a text clean-up rule does" })],
   dashes: [intl.formatMessage({ defaultMessage: "Proper dashes", description: "Name of a text clean-up rule" }), intl.formatMessage({ defaultMessage: "-- \u2192 \u2014, 1990-95 \u2192 1990\u201395", description: "Example of what a text clean-up rule does" })],
   ellipsis: [intl.formatMessage({ defaultMessage: "Ellipsis", description: "Name of a text clean-up rule" }), intl.formatMessage({ defaultMessage: "... \u2192 \u2026", description: "Example of what a text clean-up rule does" })],
@@ -164,26 +164,45 @@ export const App = () => {
   const [custom, setCustom] = useState({ pattern: "", bold: true, italic: false, color: "" });
   const [shade,setShade]=useState(0);
   const [so, setSo] = useState<StandOutOptions>(DEFAULT_STAND_OUT);
-  const [grad, setGrad] = useState<GradientSpec>(gradientPresets(intl)[0].spec);
+  const cleanupLabels = useMemo(() => cleanupText(intl), [intl]);
+  const presetLabels = useMemo(() => presetText(intl), [intl]);
+  const gradients = useMemo(() => gradientPresets(intl), [intl]);
+  const [grad, setGrad] = useState<GradientSpec>(gradients[0].spec);
+  const [activeTab, setActiveTab] = useState("flow");
+  const [gradientOpen, showGradient] = useState(false);
+  const texts = useRef<string[]>([]);
+  const panel = useRef<HTMLDivElement>(null);
   const [preview, setPreview] = useState("");
-  const [fontWeight,setFontWeight]=useState("400");
-  const [fontItalic,setFontItalic]=useState(false);
+  const [fontWeight, setFontWeight] = useState("400");
+  const [fontItalic, setFontItalic] = useState(false);
   const [teachName, setTeachName] = useState("");
-  const [taught, setTaught] = useState(taughtFontNames());
+  const [taught, setTaught] = useState(taughtFontNames);
 
-  useEffect(
-    () =>
-      selection.registerOnChange({
-        scope: "plaintext",
-        onChange: async (e) => {
-          setCount(e.count);
-          if (e.count === 0) return setPlain("");
-          const d = await e.read();
-          setPlain(d.contents[0]?.text ?? "");
-        },
-      }),
-    [],
-  );
+  useEffect(() => {
+    let latest = 0;
+    const clear = selection.registerOnChange({
+      scope: "plaintext",
+      onChange: async (e) => {
+        const ticket = ++latest;
+        texts.current = [];
+        setPlain("");
+        setCount(e.count);
+        if (!e.count) return;
+        try {
+          const data = await e.read();
+          if (ticket !== latest) return;
+          texts.current = data.contents.map((c) => c.text);
+          setPlain(texts.current[0] ?? "");
+        } catch {
+          if (ticket === latest) setReport({ ok: false, message: "Selection changed. Select the text again." });
+        }
+      },
+    });
+    return () => {
+      latest++;
+      clear();
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -197,12 +216,20 @@ export const App = () => {
   }, [flow, names, cleanups, styleIds]);
 
   useEffect(() => {
-    try {
-      setPreview(gradientDataUrl(grad, 320, 180));
-    } catch {
-      setPreview("");
-    }
-  }, [grad]);
+    if (batch || activeTab !== "gradient" || !gradientOpen) return;
+    const timer = setTimeout(() => {
+      try {
+        setPreview(gradientDataUrl(grad, 320, 180));
+      } catch {
+        setPreview("");
+      }
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [grad, batch, activeTab, gradientOpen]);
+
+  useEffect(() => {
+    if (report && !report.ok && panel.current) panel.current.scrollTop = 0;
+  }, [report]);
 
   const run = async (fn: () => Promise<Report>) => {
     setBusy(true);
@@ -221,10 +248,24 @@ export const App = () => {
   );
   const needText = !plain;
   const hint = needText
-    ? "Select a text box on the page."
+    ? intl.formatMessage({ defaultMessage: "Select a text box on the page.", description: "Empty text selection" })
     : count > 1
-      ? `${count} boxes selected. Buttons act on the first: “${plain.slice(0, 30).replace(/\s+/g, " ")}…”`
-      : `Selected: “${plain.slice(0, 40).replace(/\s+/g, " ")}${plain.length > 40 ? "…" : ""}”`;
+      ? batch
+        ? intl.formatMessage(
+            { defaultMessage: "{count} text boxes selected.", description: "Batch text selection" },
+            { count },
+          )
+        : intl.formatMessage(
+            {
+              defaultMessage: "{count} boxes selected. Buttons act on the first one, “{text}”.",
+              description: "Selection preview",
+            },
+            { count, text: plain.slice(0, 30).replace(/\s+/g, " ") + (plain.length > 30 ? "…" : "") },
+          )
+      : intl.formatMessage(
+          { defaultMessage: "Selected: “{text}”", description: "Single selection" },
+          { text: plain.slice(0, 40).replace(/\s+/g, " ") + (plain.length > 40 ? "…" : "") },
+        );
 
   const styleRules: StyleRule[] = [
     ...STYLE_PRESETS.filter((r) => styleIds.has(r.id)),
@@ -232,7 +273,6 @@ export const App = () => {
       ? [
           {
             id: "custom",
-            label: intl.formatMessage({ defaultMessage: "Custom", description: "Option name in the app panel" }),
             pattern: custom.pattern,
             flags: "g",
             style: {
@@ -246,7 +286,7 @@ export const App = () => {
   ];
 
   return (
-    <div className={styles.scrollContainer}>
+    <div ref={panel} className={styles.scrollContainer}>
       <Rows spacing="2u">
         <Title size="small">{intl.formatMessage({ defaultMessage: "Set your type", description: "Section heading in the app panel" })}</Title>
         <Text size="small" tone="tertiary">
@@ -258,8 +298,8 @@ export const App = () => {
           </Alert>
         )}
         <Button variant="secondary" stretch disabled={busy} onClick={()=>{setBatch(!batch);setReport(undefined);}}>{batch?intl.formatMessage({defaultMessage:"Back to type and deck",description:"Close batch tools"}):intl.formatMessage({defaultMessage:"Batch tools",description:"Open batch tools"})}</Button>
-        <div hidden={!batch}>{batch&&<BatchPanel busy={busy} run={run}/>}</div>
-        <div hidden={batch}><Tabs>
+        <div hidden={!batch}>{batch&&<BatchPanel busy={busy} run={run} texts={texts}/>}</div>
+        <div hidden={batch}><Tabs onSelect={id=>{setActiveTab(id);setReport(undefined);}}>
           <Rows spacing="2u">
             <TabList>
               <Tab id="flow">{intl.formatMessage({ defaultMessage: "Flow", description: "Tab name in the app panel" })}</Tab>
@@ -497,8 +537,8 @@ export const App = () => {
                   {CLEANUPS.map((c) => (
                     <Checkbox
                       key={c.id}
-                      label={cleanupText(intl)[c.id]?.[0] ?? c.label}
-                      description={cleanupText(intl)[c.id]?.[1] ?? c.hint}
+                      label={cleanupLabels[c.id][0]}
+                      description={cleanupLabels[c.id][1]}
                       checked={cleanups.has(c.id)}
                       onChange={(_, on) => {
                         const n = new Set(cleanups);
@@ -512,7 +552,7 @@ export const App = () => {
                   {STYLE_PRESETS.map((r) => (
                     <Checkbox
                       key={r.id}
-                      label={presetText(intl)[r.id] ?? r.label}
+                      label={presetLabels[r.id]}
                       checked={styleIds.has(r.id)}
                       onChange={(_, on) => {
                         const n = new Set(styleIds);
@@ -630,21 +670,24 @@ export const App = () => {
                   <FormField label={intl.formatMessage({defaultMessage:"Shade strength · 0 uses image contrast",description:"Type and image settings"})} control={()=><Slider min={0} max={100} step={1} value={shade} onChange={v=>setShade(v)}/>}/>
                   <Button variant="secondary" stretch disabled={needText || busy} onClick={() => run(() => addShade(plain,shade?shade/100:undefined))}>{intl.formatMessage({ defaultMessage: "Shade behind text", description: "Button label in the app panel" })}</Button>
                   <Accordion>
-                    <AccordionItem title={intl.formatMessage({ defaultMessage: "Plain gradient backgrounds (extra)", description: "Heading of a collapsible section in the app panel" })}>
+                    <AccordionItem expanded={gradientOpen} onClick={()=>showGradient(v=>!v)} title={intl.formatMessage({ defaultMessage: "Plain gradient backgrounds (extra)", description: "Heading of a collapsible section in the app panel" })}>
                       <Rows spacing="2u">
                       <Text size="small">{intl.formatMessage({ defaultMessage: "Soft, organic gradients mixed like light, with fine grain so they never band on a projector.", description: "Help text in the app panel" })}</Text>
-                      {preview && <ImageCard thumbnailUrl={preview} alt={intl.formatMessage({ defaultMessage: "Gradient preview", description: "Text of the alt of a ImageCard in the app panel" })} ariaLabel={intl.formatMessage({ defaultMessage: "Gradient preview", description: "Text of the ariaLabel of a ImageCard in the app panel" })} borderRadius="standard" thumbnailAspectRatio={16 / 9} onClick={() => setGrad({ ...grad, seed: Math.floor(Math.random() * 9999) + 1 })} />}
-                      <Text size="small" tone="tertiary">{intl.formatMessage({ defaultMessage: "Click the preview for a new variation.", description: "Help text in the app panel" })}</Text>
+                      {preview && <ImageCard thumbnailUrl={preview} alt={intl.formatMessage({ defaultMessage: "Gradient preview", description: "Text of the alt of a ImageCard in the app panel" })} ariaLabel={intl.formatMessage({ defaultMessage: "Gradient preview", description: "Text of the ariaLabel of a ImageCard in the app panel" })} borderRadius="standard" thumbnailAspectRatio={16 / 9} onClick={() => setGrad({ ...grad, seed: ((grad.seed??7)%9999)+1 })} />}
+                      <Text size="small" tone="tertiary">{intl.formatMessage({ defaultMessage: "Click the preview for the next variation. Enter a number to revisit one.", description: "Help text in the app panel" })}</Text>
+                      <FormField label={intl.formatMessage({defaultMessage:"Variation",description:"Repeatable gradient seed"})}
+                        control={({id})=><NumberInput id={id} key={grad.seed??7} min={1} max={9999} defaultValue={grad.seed??7}
+                          onChangeComplete={seed=>{if(seed&&Number.isInteger(seed)&&seed!==(grad.seed??7))setGrad(prev=>({...prev,seed}));}}/>}/>
                       <FormField
                         label={intl.formatMessage({ defaultMessage: "Start from", description: "Label of a setting in the app panel" })}
                         control={() => (
                           <Select
                             stretch
-                            value={gradientPresets(intl).find((p) => p.spec.kind === grad.kind && p.spec.stops === grad.stops)?.label ?? ""}
+                            value={gradients.find((p) => p.spec.kind === grad.kind && p.spec.stops === grad.stops)?.label ?? ""}
                             placeholder={intl.formatMessage({ defaultMessage: "Pick a look", description: "Example text shown in an empty input" })}
-                            options={gradientPresets(intl).map((p) => ({ value: p.label, label: p.label }))}
+                            options={gradients.map((p) => ({ value: p.label, label: p.label }))}
                             onChange={(v) => {
-                              const p = gradientPresets(intl).find((x) => x.label === v);
+                              const p = gradients.find((x) => x.label === v);
                               if (p) setGrad({ ...p.spec, seed: grad.seed });
                             }}
                           />

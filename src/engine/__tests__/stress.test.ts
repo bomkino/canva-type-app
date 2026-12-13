@@ -21,7 +21,7 @@ class VarMeasurer implements Measurer {
       if (/[\u200B-\u200D\u2060\u2063]/.test(ch)) continue;
       const k =
         ch === " " ? 0.26 : ch === "\u00A0" ? 0.26 : ch === "\u2007" ? 0.55 : ch === "\u2009" ? 0.2 : ch === "\u200A" ? 0.08 :
-        /[ilj.,'’:;!|]/.test(ch) ? 0.25 : /[mwMW@—]/.test(ch) ? 0.85 : /[A-Z]/.test(ch) ? 0.65 : ch.codePointAt(0)! > 0xffff ? 1 : 0.52;
+        /[ilj.,'’:;!|]/.test(ch) ? 0.25 : /[mwMW@—]/.test(ch) ? 0.85 : /[A-Z]/.test(ch) ? 0.65 : ch.length === 2 ? 1 : 0.52;
       w += (k + f.letterSpacingEm) * f.sizePx;
     }
     return w;
@@ -140,7 +140,7 @@ test("flow: 1500 random texts strip back exactly, lines fit, marks are well form
       m,
     );
     const back = stripOurs(res.text);
-    if (back !== text) throw new Error(`round trip failed at ${it}:\n${JSON.stringify(text)}\n${JSON.stringify(back)}\nLAID ${JSON.stringify(res.text.slice(0, 400))}`);
+    expect(back).toBe(text);
     // every ZWSP starts a break, a glued break, or a pad that ends in WJ
     const bad = res.text.replace(new RegExp("\\u200B\\u200B?(\\n|\\u2028)", "g"), "").replace(/\u200B[\u00A0\u2007\u2009\u200A]*\u2060/g, "");
     if (bad.split(ZWSP).length > text.split(ZWSP).length) throw new Error(`stray mark at ${it}: ${JSON.stringify(res.text)}`);
@@ -226,6 +226,7 @@ test("gradients: every kind renders finite pixels in range", () => {
         64,
         36,
       );
+      expect(px).toHaveLength(64 * 36 * 4);
       for (const v of px) if (!Number.isFinite(v) || v < 0 || v > 255) throw new Error(`${kind} bad pixel`);
     }
 });

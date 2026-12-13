@@ -37,6 +37,10 @@ export function widowBreaks(text: string, width: (s: string) => number, box: num
 
 // Explicit discretionary points only. No inferred syllables or language.
 export function dictionaryBreaks(text: string, source: string) {
+  return compileDictionary(source)(text);
+}
+
+export function compileDictionary(source: string) {
   const entries = new Map<string, number[]>();
   for (const entry of source.split(/[\s,]+/).filter(Boolean)) {
     if (!/^[\p{L}\p{M}]+(?:-[\p{L}\p{M}]+)+$/u.test(entry)) throw new Error("Use words like ty-pog-ra-phy.");
@@ -50,11 +54,13 @@ export function dictionaryBreaks(text: string, source: string) {
     );
   }
   if (!entries.size) throw new Error("Add at least one hyphenated word.");
-  const edits: Insert[] = [];
-  for (const m of text.matchAll(/[\p{L}\p{M}]+/gu)) {
-    for (const i of entries.get(m[0]) ?? []) edits.push({ index: m.index + i, text: SOFT, length: 0 });
-  }
-  return edits.sort((a, b) => b.index - a.index);
+  return (text: string) => {
+    const edits: Insert[] = [];
+    for (const m of text.matchAll(/[\p{L}\p{M}]+/gu)) {
+      for (const i of entries.get(m[0]) ?? []) edits.push({ index: m.index + i, text: SOFT, length: 0 });
+    }
+    return edits.sort((a, b) => b.index - a.index);
+  };
 }
 
 export function keepPhrases(before: string, after: string, entries: string) {

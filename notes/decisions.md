@@ -2,6 +2,7 @@
 
 *One line per decision, newest first: the date, the decision, why, and who made it. Write it the moment it's made. A decision without its reason gets re-argued. For a decision that's hard to undo, add what it costs if it's wrong.*
 
+- 2026-12-13 The implementation reuses page snapshots for previews. Apply still checks fresh targets. Only independent find results can be unticked, since skipping a numbered box would shift later numbers.
 - 2026-12-13 Batch tools work on explicit targets, with a fresh check on Apply. Select same lists targets inside the app because Canva exposes no general selection setter. PDF comparisons run locally because the SDK export request accepts a format only. See [100x.md](100x.md). (Implementation decision)
 - 2026-12-13 Copy In requires fresh keyed headers. This breaks import of old files but prevents a page reorder sending edits to the wrong page. Keep the old file and transfer edits to a fresh export. (Implementation decision)
 - 2026-12-09 The repo is public. `main` carries the studio's notes and the placeholder page; the app stays on draft PR #1 until it works inside Canva. (The coordinator)

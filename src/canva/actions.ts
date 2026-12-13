@@ -873,7 +873,7 @@ export async function pageParagraphs(page: Page): Promise<Para[]> {
   const paras: Para[] = [];
   for (const p of placedElements(page)) {
     if (p.el.type !== "text") continue;
-    const locked = !!(p.el as { locked?: boolean }).locked;
+    const locked = !!(page.locked || p.el.locked || p.parent?.locked);
     const range = p.el.text;
     const text = range.readPlaintext();
     const tg = decodeThreadTag(text);
@@ -886,8 +886,9 @@ export async function pageParagraphs(page: Page): Promise<Para[]> {
       starts.push(pos);
       pos += r.text.length;
     }
+    // Paragraph offsets are monotone, so only traverse style runs once.
+    let k = 0;
     const fmtAt = (i: number) => {
-      let k = 0;
       while (k + 1 < starts.length && starts[k + 1] <= i) k++;
       return regions[k]?.formatting ?? {};
     };
