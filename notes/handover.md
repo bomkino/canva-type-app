@@ -8,15 +8,15 @@
 
 - pitch.dog's free, open-source Canva app for typography and deck work, writing back native, editable Canva text. Our code is CC0 1.0. What it does, the licences and the build rules: `AGENTS.md`.
 - Still to ask Kay: private app or public listing, which Canva account owns it, the licence split, the name (`later.md`).
-- Repo: `bomkino/canva-type-app` (public). `main` holds `LICENSE` (CC0), a stub `README.md`, the placeholder in `public/` and these notes. All the app code is on `claude/project-thread-4dbf28` (head 584c8e2) in draft PR #1, "Canva type app: typography and deck tools"; its `README.md` is the full description.
+- Repo: `bomkino/canva-type-app` (public). `main` holds the app (PR #1 merged 13 Dec, merge 37901ed), the placeholder in `public/` and these notes. `README.md` is the full description. Start new work from `main`.
 - Where it shows: https://canva-type-app.pages.dev (Cloudflare Pages project `canva-type-app`, deploys `main`, serves `public/`, no build command). On the drive: no home yet.
 - Not found: a Codex Cloud environment, the app in the Canva Developer Portal and its `CANVA_APP_ID` (it goes in `.env`, never in git), and any Figma or Framer files.
 - Learnings to read with this: Canva's SDK docs, https://www.canva.dev/docs/apps/.
 
 ## Where things stand
 
-- Last landed: this notes fill, 9 Dec 2026, on `main`, merged into the PR branch so PR #1 still shows only the app.
-- The code is written and passes its unit tests (57 tests, `tsc` clean, per PR #1), but it has never run inside Canva.
+- Last landed: PR #1 (the app) and PR #2 (these notes), 13 Dec 2026.
+- The code is written and passes its unit tests (57 tests, `tsc` clean, `npm run build` makes `dist/app.js`: verified 13 Dec), but it has never run inside Canva.
 - The Pages site serves the placeholder, with noindex (checked 13 Dec).
 - Now, next and blocked: in `tasks.md`, so they live in one place.
 
@@ -29,7 +29,8 @@
 
 - 2026-12-09: GitHub reports the licence `CC0-1.0` (`gh api`). PR #1 is a draft, mergeable and clean before this fill (`gh pr view`).
 - 2026-12-13: https://canva-type-app.pages.dev answers 200 with the placeholder, `noindex` in the page and the `X-Robots-Tag` header (curl).
-- 2026-12-13: all 4 commits in the old private git bundle (b457c20, 6e5ee32, 584c8e2, d2879bd) are in this repo, on the PR #1 branch.
+- 2026-12-13: all 4 commits in the old private git bundle (b457c20, 6e5ee32, 584c8e2, d2879bd) are in this repo, now on `main`.
+- 2026-12-13: fresh `npm ci`, `npm test` (57 passed), `npx tsc --noEmit` clean, `npm run build` made `dist/app.js` (2.3 MB).
 
 ## Only a person can check
 

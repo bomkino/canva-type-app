@@ -23,7 +23,7 @@ pitch.dog's free, open-source Canva app. It does the typography and deck work Ca
 - **How it ships:** `npm run build` makes `dist/app.js`, which is uploaded to the Canva Developer Portal. Node `lts/krypton` (`.nvmrc`).
 - **A page** at https://canva-type-app.pages.dev (a placeholder for now).
 - A guess: a public listing in Canva's app marketplace. Every string is translatable, as Canva's review asks.
-- Done: every tab works inside Canva on a copy of a deck, PR #1 is merged, and Kay has chosen private app or public listing.
+- Done: every tab works inside Canva on a copy of a deck, and Kay has chosen private app or public listing.
 
 ## Locked words
 
@@ -49,12 +49,12 @@ No calls on the look yet. Kay, 9 Dec: "This is open source too. CC0. These are f
 
 The first thread writes these, and keeps this section true:
 
-- Build everything: on `main`, no build yet: `public/` is served as is (Cloudflare Pages project `canva-type-app`, deploys on push to `main`, no build command). The app, on the PR #1 branch until it merges: `npm ci`, then `npm run build` (makes `dist/app.js`); `npm start` runs the dev server for Preview in the Developer Portal.
-- Check (below): `npm test && npx tsc --noEmit` (on the PR #1 branch).
+- Build everything: `npm ci`, then `npm run build` (makes `dist/app.js`); `npm start` runs the dev server for Preview in the Developer Portal. `.npmrc` sets `legacy-peer-deps` because `@canva/app-hooks` (beta) still asks for `@canva/design` 2. The page: `public/` is served as is (Cloudflare Pages project `canva-type-app`, deploys on push to `main`, no build command).
+- Check (below): `npm test && npx tsc --noEmit`.
 
 ## Working here
 
-- Ours to change: everything in this repo. `main` holds the placeholder page and these notes; the app's code is on `claude/project-thread-4dbf28` in draft PR #1 until it merges. The PR branch has no `public/`, so the placeholder survives the merge.
+- Ours to change: everything in this repo. `main` holds the app, the placeholder page in `public/` and these notes (PR #1 merged 13 Dec 2026).
 - Kay has approved, for this repo: installing packages, fetching from the web, pushing to any branch, opening pull requests, and landing a pull request when its brief says to. Commit by path, with a message that says what and why. Commit before a big rework, so git is the undo.
 - Keep approved work exactly as approved. Once Kay reacts to a render, that version is final until Kay says otherwise.
 - Keep credentials and client correspondence out of git.
