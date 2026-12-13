@@ -1,3 +1,4 @@
+import { verifyTargets, type targetsFor } from "../../engine/preflight";
 import { BatchReview, Pager } from "./batch_review";
 import { cloneElement, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
@@ -36,7 +37,12 @@ import {
 } from "../../canva/batch";
 import type { Report } from "../../canva/actions";
 
-type Props = { texts: { current: string[] }; busy: boolean; run: (fn: () => Promise<Report>) => Promise<void> };
+type Props = {
+  flagged?: ReturnType<typeof targetsFor>;
+  texts: { current: string[] };
+  busy: boolean;
+  run: (fn: () => Promise<Report>) => Promise<void>;
+};
 const toggle = <T,>(items: T[], item: T) => (items.includes(item) ? items.filter((x) => x !== item) : [...items, item]);
 
 async function uploadFiles(files: File[]) {
@@ -69,7 +75,7 @@ async function uploadFiles(files: File[]) {
   return refs;
 }
 
-export function BatchPanel({ busy, run, texts }: Props) {
+export function BatchPanel({ busy, run, texts, flagged }: Props) {
   const intl = useIntl();
   const tools: Record<Tool, string> = {
     find: intl.formatMessage({ defaultMessage: "Find and replace text", description: "Batch command" }),
@@ -96,7 +102,9 @@ export function BatchPanel({ busy, run, texts }: Props) {
     justify: intl.formatMessage({ defaultMessage: "Justify", description: "Batch tool control" }),
     hyphenate: intl.formatMessage({ defaultMessage: "Set hyphenation points", description: "Batch tool control" }),
   };
-  const [s, set] = useState(defaults);
+  const [s, set] = useState<Settings>(() =>
+    flagged ? { ...defaults, scope: "range", pages: flagged.range } : defaults,
+  );
   const [base, read] = useState<Sheet>();
   const [ids, pick] = useState<number[]>([]);
   const [plan, review] = useState<Batch>();
@@ -290,6 +298,10 @@ export function BatchPanel({ busy, run, texts }: Props) {
       preset.pages = s.pages;
       preset.match = s.match;
     }
+    if (flagged && s.scope === "range" && s.pages === flagged.range && !["swap", "gap", "join"].includes(v)) {
+      preset.scope = "range";
+      preset.pages = flagged.range;
+    }
     update(preset);
     refresh((k) => k + 1);
   };
@@ -380,6 +392,18 @@ export function BatchPanel({ busy, run, texts }: Props) {
   return (
     <div inert={busy ? true : undefined}>
       <Rows spacing="2u">
+        {flagged && s.scope === "range" && s.pages === flagged.range && (
+          <Alert tone="info">
+            {intl.formatMessage(
+              {
+                defaultMessage:
+                  "{n, plural, one {# flagged page} other {# flagged pages}}. Review all matching items on these pages.",
+                description: "Page range imported from checker",
+              },
+              { n: flagged.ids.size },
+            )}
+          </Alert>
+        )}
         {field(
           intl.formatMessage({ defaultMessage: "Tool", description: "Batch tool control" }),
           <Select searchable stretch value={tool} options={groups} onChange={(v) => setTool(v as Tool)} />,
@@ -800,6 +824,7 @@ export function BatchPanel({ busy, run, texts }: Props) {
                 cache(undefined);
                 review(undefined);
                 const pages = await readBatchPages(base, s);
+                if (flagged && s.scope === "range" && s.pages === flagged.range) verifyTargets(flagged, pages);
                 cache({ source: base, range, pages });
                 return {
                   ok: true,

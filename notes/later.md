@@ -11,6 +11,8 @@
 
 ## Before a send
 
+- Compare **Check deck** with actual Canva exports. Check a locked group, rotated type, a picture above text and hidden slides. Verify margins, undo and page numbering in Preview. Check the standalone file on a real device.
+
 - **L5. Before a listing or any public link: no app ID or key anywhere in the repo or its history; the page fixed and checked; noindex off only on Kay's word.** Bring it up: before launch. From: the 9 Dec handover. Status: standing.
 
 ## Ideas to bring back

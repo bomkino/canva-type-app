@@ -21,6 +21,8 @@
 
 ## Done
 
+- [x] Blind spot checker in the editor and offline for PDF and PPTX. Verified the simulated 100-page repair workflow. See [results](100x.md#blind-spot-checker-13-dec-2026) (Kay, 2026-12-13).
+
 - [x] Second pass on polish, additions and performance. Added find and replace, numbering, searchable tools and repeatable gradients. See [measurements](100x.md#second-performance-pass-13-dec-2026) (Kay, 2026-12-13).
 - [x] Feasibility, measurable goals, second review, batch tools, upgrades across the six tabs, offline PDF tools and font checks. See [100x.md](100x.md) for the evidence and host gates (Kay, 2026-12-13).
 - [x] Added manual hyphenation points for exact words (Kay, 2026-12-10).
@@ -31,6 +33,8 @@
 - [x] Public repo with the CC0 `LICENSE`, placeholder page, studio notes (2026-12-09)
 
 ## Log
+
+- 2026-12-13 05:08 Checked 100-page fixtures in Chromium. Real Canva Preview still needs Developer Portal access.
 
 - 2026-12-13 02:27 Offline checks passed. 83 Jest and four Python tests. Developer Portal access will follow later.
 

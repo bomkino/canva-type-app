@@ -23,6 +23,27 @@ makes a renamed copy of an OFL font whose plain digits are the old-style
 ones. Upload that copy to Canva. Archivo, Montserrat and Open Sans have them.
 Playfair Display already uses them by default.
 
+## Blind spot checker
+
+**From an export** · Run `npm ci` and `npm run build:checker`. Open `dist/Blind-spot-checker.html` in a current Chrome or Edge browser. Keep the single file to use offline. If building both tools, build the Canva app first.
+
+1. Drop a PDF or PowerPoint file onto the checker, or press **Try a 100-page sample**. Files stay on the device. There is no sign-in, upload or source file rewrite.
+2. Under **Checks**, paste one watch phrase per line. Matches ignore case. Set a minimum type size and, for PDFs, a margin in points. Zero disables a threshold.
+3. Filter the findings. **Mark reviewed** moves to the next item. **Show reviewed** lets you reopen one. Changing checks resets review marks. **Save report** includes excerpts, so check it before sharing.
+4. Copy the filtered page range into **Batch tools** only when export and deck numbering match. Partial exports and hidden slides can change the numbering.
+
+| Source | What to review | Limits |
+|---|---|---|
+| PDF | Highlighted text, edge crossings, small type, draft markers, local links and annotations | Approximate text positions and sizes. Scans, images and outlines have no searchable text. |
+| PPTX | Extracted text in slide order, hidden slides, speaker notes, comment attachments, click and hover links | Explicit run sizes only. No layout rendering, masters, charts or OCR. |
+| Canva | Text including groups and locked boxes, stacked copies, intersections, margins, text swatches, colour ratios and potential covering layers | Box edges can intersect without visible letters touching. Ratios use solid colours against an unobstructed solid page background. |
+
+Repeated page text can accompany different artwork. Link checks flag suspicious destinations without visiting them. A clear report still needs a visual check. The offline reader accepts files up to 150 MB and 2,500 pages, with an additional size limit on decompressed slide XML.
+
+**Inside Canva** · Press **Check deck** to read all pages. Use **Checks and page range** to narrow the scan, supply watch phrases or set your own limits. Filter by issue and send the matching pages to **Batch tools**. This selects pages. Review which items each command affects.
+
+For double spaces or inward margin moves, preview the edits, untick exceptions and apply once per rule. Only eligible plain text boxes can change. Locked, grouped, rotated, linked, tagged and mixed-style text stays out. Moves that would collide with other text or land under artwork are withheld. Apply rechecks target pages before a single sync, then the checker scans again. Limit of 10,000 edits per action.
+
 ## Batch tools
 
 1. Search the 23 commands by name or browse by job. Pick text or pictures in Canva and press **Use Canva selection**. For shapes, or when the same text appears twice, press **Read page and pick by number**. Numbers follow layer order. Search the full text or enter `#12` to pick item 12.
@@ -124,9 +145,10 @@ Run `npx tsx tools/benchmark.ts` and `npx tsx tools/selection_benchmark.ts` to m
 
 | What | Licence |
 |---|---|
-| Our code: `src/engine`, `src/canva`, `src/intents/design_editor/app.tsx` and the batch, scope and deck panels, `src/fonts/loader.ts`, `tools/` | **CC0 1.0**, public domain (`LICENSE`) |
+| Our code: `src/engine`, `src/canva`, `src/intents/design_editor/app.tsx` and the checker, batch, scope and deck panels, `src/fonts/loader.ts`, `tools/` | **CC0 1.0**, public domain (`LICENSE`) |
 | `src/scramble`: Text Scramble core, ported from pitch.dog's [Text Scramble](https://github.com/bomkino/text-scramble-design-plugins) | MIT (`src/scramble/LICENSE-MIT`) |
 | Bundled font subsets in `src/fonts` | SIL Open Font License 1.1 (`src/fonts/OFL.txt`, `src/fonts/FONTS.md`) |
+| Libraries embedded in the standalone checker | PDF.js (Apache 2.0) and fflate (MIT). Text included under **About and licences**. |
 | Canva Apps SDK starter kit files: build config, `scripts/`, `utils/`, `styles/`, `declarations/`, `src/index.tsx`, `src/intents/design_editor/index.tsx`, `src/utils/` | Canva's starter kit licence (`LICENSE-CANVA.md`): use only to build apps for Canva |
 
 Made by [pitch.dog](https://pitch.dog).

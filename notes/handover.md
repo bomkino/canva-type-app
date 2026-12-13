@@ -16,7 +16,7 @@
 ## Where things stand
 
 - Last landed: PR #1 (the app) and PR #2 (these notes), 13 Dec 2026.
-- Branch `codex/canva-batch-tools` adds 23 editor commands, including exact text replacement and numbering, upgrades to all six tabs, and local PDF proofs. Read `100x.md` for targets, offline results and what still needs Canva. No live Preview yet.
+- Branch `codex/canva-batch-tools` adds 23 editor commands, including exact text replacement and numbering, upgrades to all six tabs, local PDF proofs and a blind spot checker for the editor and offline PDF/PPTX files. Read `100x.md` for targets, offline results and what still needs Canva. No live Preview yet.
 - The Pages site serves the placeholder, with noindex (checked 13 Dec).
 - Now, next and blocked: in `tasks.md`, so they live in one place.
 
@@ -27,6 +27,7 @@
 
 ## Verified
 
+- 2026-12-13 Checker build. 118 Jest tests and four Python tests passed. Canva bundle 2.40 MB, standalone HTML 2.03 MB. Two reviewed actions cleared 200 planted issues in the 100-page simulated editor. Offline Chromium read two PDFs and a PPTX. See `100x.md` for measurements and unverified host behaviour.
 - 2026-12-13 batch tools build. 101 Jest tests, four Python tests, clean TypeScript and lint, 2.38 MB bundle. Chromium exercised the panel with simulated SDK data. Selection matching took 0.25 ms for 1,000 picks among 2,000 boxes. All 120 render comparisons matched. See `100x.md`.
 
 - 2026-12-09: GitHub reports the licence `CC0-1.0` (`gh api`). PR #1 is a draft, mergeable and clean before this fill (`gh pr view`).

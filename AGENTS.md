@@ -20,6 +20,7 @@ pitch.dog's free, open-source Canva app. It does the typography and deck work Ca
   - **Deck:** colours with night and day versions, deck details fields, and the parent page.
   - **Copy:** story view, strict Copy In, Text Scramble, and a handover sheet.
 - **Batch tools** shares the editor panel. It previews explicit targets and rechecks them on Apply.
+- **Check deck** shares fixed rules with the offline PDF and PPTX reader. Run `npm run build:checker` after the Canva build for `dist/Blind-spot-checker.html`. Keep export checks read-only and local.
 - **`tools/proof.py`** builds local contact sheets, compares PDFs and extracts changed pages. Install `tools/requirements.txt` and run `python -m unittest discover -s tools` for both Python utilities.
 - **`tools/oldstyle.py`:** makes renamed OFL font copies whose plain digits are old-style figures.
 - **How it ships:** `npm run build` makes `dist/app.js`, which is uploaded to the Canva Developer Portal. Node `lts/krypton` (`.nvmrc`).

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob: data:; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; font-src data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Blind spot checker · pitch.dog</title>
+<style>/* APP_CSS */</style>
+</head>
+<body>
+<header>
+  <div class="name"><span class="mark" aria-hidden="true"></span> Blind spot checker</div>
+  <div class="row"><span class="local"><span></span> Offline</span><span class="brand">pitch.dog</span></div>
+</header>
+<main>
+  <input type="file" id="file" accept=".pdf,.pptx" hidden>
+  <div id="welcome">
+    <section class="intro">
+      <div class="art" aria-hidden="true">
+        <div class="sheet one"><b>03</b></div>
+        <div class="sheet two"></div>
+        <div class="sheet three"><div class="orb"></div><div class="lines"></div><div class="reference">01 / 100</div></div>
+        <div class="glass"><span></span></div>
+      </div>
+      <div class="lead">
+        <div class="tag">PDF &nbsp; / &nbsp; PPTX</div>
+        <h1>Check a deck.</h1>
+        <p>Drop a file here to find leftover copy, tiny type, repeated pages and more.</p>
+        <button class="primary" id="choose">Choose a file <span aria-hidden="true"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 16 16 4M4 4h12v12"/></svg></span></button>
+        <button id="demo" class="line">Try a 100-page sample</button>
+      </div>
+    </section>
+    <p class="privacy">Files stay on this device. No sign-in. No uploads.</p>
+  </div>
+  <div id="busy" hidden role="status"><span class="mark"></span><h2 id="progress">Reading…</h2><progress id="bar"></progress></div>
+  <div id="notice" role="alert" hidden></div>
+  <div id="project" hidden>
+    <div class="head">
+      <div class="summary"><h2 id="filename"></h2><div id="stats" aria-live="polite"></div></div>
+      <div class="row actions">
+        <button id="replace">New file</button>
+        <button id="settings">Checks</button>
+        <button id="save" class="primary">Save report ↓</button>
+      </div>
+    </div>
+    <div class="work">
+      <aside>
+        <div class="filters">
+          <select id="filter" aria-label="Filter findings"></select>
+          <label class="reviewed"><input type="checkbox" id="include"> Show reviewed</label>
+        </div>
+        <div id="send"><label for="page-list">Page range for Batch tools</label>
+          <div class="row"><input id="page-list" readonly><button id="copy">Copy</button></div>
+          <small>Use only if export and deck page numbers match.</small>
+        </div>
+        <div id="list" aria-label="Findings"></div>
+        <div class="pager" id="paging"><button id="prevList" aria-label="Previous results">←</button><span id="part"></span><button id="nextList" aria-label="Next results">→</button></div>
+      </aside>
+      <section class="proof">
+        <div class="row toolbar">
+          <div class="row"><button id="prev" aria-label="Previous page">←</button>
+            <label for="page">Page</label><input id="page" type="number" min="1"><span id="total"></span>
+            <button id="next" aria-label="Next page">→</button></div>
+          <button id="nextIssue">Next finding ↓</button>
+        </div>
+        <div class="stage" id="stage"></div>
+        <div class="detail">
+          <div id="explain"><strong id="title"></strong><p id="description"></p></div>
+          <button id="done">Mark reviewed</button>
+        </div>
+      </section>
+    </div>
+    <p class="note" id="limits"></p>
+  </div>
+</main>
+<dialog id="options">
+  <form id="rules">
+    <h2>Checks</h2>
+    <label>Watch list <span>One phrase per line, case-insensitive</span><textarea name="watch" placeholder="Previous project name" rows="4" maxlength="4000"></textarea></label>
+    <label>Minimum type size (pt)<input type="number" name="minimum" value="10" min="0" max="1000" step="0.1" required></label>
+    <label id="pdfOnly">Text margin (pt)<input type="number" name="margin" min="0" max="1000" value="0" step="0.1" required></label>
+    <p>Use 0 to disable a threshold. Changing checks resets review marks.</p>
+    <div class="row"><button type="button" id="cancel">Cancel</button><button class="primary" type="submit">Recheck</button></div>
+  </form>
+</dialog>
+<footer><button class="line" id="about">About and licences</button></footer>
+<dialog id="credits">
+  <button id="close">Close</button>
+  <h2>Blind spot checker</h2><p>Local checks on exported text. The source file stays untouched. No OCR, learning or network requests.</p>
+  <pre>/* LICENCES */</pre>
+</dialog>
+<script type="module">/* APP_JS */</script>
+</body>
+</html>

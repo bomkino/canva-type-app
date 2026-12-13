@@ -27,3 +27,7 @@
 > I'll give you Canva dev access later.
 
 > Double check. See areas that lack polish. See what can naturally be added. See how much more we can squeeze in terms of performance! Let's fucking go. Time to 100x this.
+
+> Push further! Blind spot checker. And this isn't 100x.
+>
+> Let's fucking 100x!

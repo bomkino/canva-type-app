@@ -1,5 +1,8 @@
 import { PagePicker } from "./page_scope";
 import type { PageScope } from "../../canva/actions";
+import { CheckPanel } from "./check_panel";
+import { scanDeck } from "../../canva/preflight";
+import type { Page as CheckPage, targetsFor } from "../../engine/preflight";
 import { BatchPanel } from "./batch_panel";
 // The panel. Six tabs, one big button each, good defaults; the finer
 // settings sit behind "More settings" so it never feels like a cockpit.
@@ -10,6 +13,8 @@ import {
   Alert,
   Button,
   Checkbox,
+  Column,
+  Columns,
   ColorSelector,
   FileInput,
   FileInputItem,
@@ -144,6 +149,9 @@ export const App = () => {
   const [plain, setPlain] = useState<string>("");
   const [count, setCount] = useState(0);
   const [batch,setBatch]=useState(false);
+  const [flagged,flag]=useState<ReturnType<typeof targetsFor>>();
+  const [checks,showChecks]=useState<CheckPage[]>();
+  const [scanning,progress]=useState("");
   const [busy, setBusy] = useState(false);
   const [report, setReport] = useState<Report | undefined>();
   const [flow, setFlow] = useState<FlowSettings>(saved.flow);
@@ -216,7 +224,7 @@ export const App = () => {
   }, [flow, names, cleanups, styleIds]);
 
   useEffect(() => {
-    if (batch || activeTab !== "gradient" || !gradientOpen) return;
+    if (batch || checks || activeTab !== "gradient" || !gradientOpen) return;
     const timer = setTimeout(() => {
       try {
         setPreview(gradientDataUrl(grad, 320, 180));
@@ -225,7 +233,7 @@ export const App = () => {
       }
     }, 60);
     return () => clearTimeout(timer);
-  }, [grad, batch, activeTab, gradientOpen]);
+  }, [grad, batch, checks, activeTab, gradientOpen]);
 
   useEffect(() => {
     if (report && !report.ok && panel.current) panel.current.scrollTop = 0;
@@ -288,18 +296,31 @@ export const App = () => {
   return (
     <div ref={panel} className={styles.scrollContainer}>
       <Rows spacing="2u">
-        <Title size="small">{intl.formatMessage({ defaultMessage: "Set your type", description: "Section heading in the app panel" })}</Title>
-        <Text size="small" tone="tertiary">
+        <Title size="small">{checks?intl.formatMessage({defaultMessage:"Blind spot checker",description:"Deck inspection heading"}):intl.formatMessage({ defaultMessage: "Set your type", description: "Section heading in the app panel" })}</Title>
+        {!checks&&<Text size="small" tone="tertiary">
           {hint}
-        </Text>
+        </Text>}
         {report && (
           <Alert tone={report.ok ? "positive" : "critical"} onDismiss={() => setReport(undefined)}>
             {[report.message, ...(report.notes ?? [])].join(SPACE)}
           </Alert>
         )}
-        <Button variant="secondary" stretch disabled={busy} onClick={()=>{setBatch(!batch);setReport(undefined);}}>{batch?intl.formatMessage({defaultMessage:"Back to type and deck",description:"Close batch tools"}):intl.formatMessage({defaultMessage:"Batch tools",description:"Open batch tools"})}</Button>
-        <div hidden={!batch}>{batch&&<BatchPanel busy={busy} run={run} texts={texts}/>}</div>
-        <div hidden={batch}><Tabs onSelect={id=>{setActiveTab(id);setReport(undefined);}}>
+        {checks||batch?<Button variant="secondary" stretch disabled={busy} onClick={()=>{setBatch(false);showChecks(undefined);flag(undefined);setReport(undefined);}}>
+          {intl.formatMessage({defaultMessage:"Back to type and deck",description:"Exit deck check or batch tools"})}
+        </Button>:<Columns spacing="1u">
+          <Column><Button variant="secondary" stretch disabled={busy} onClick={()=>{setBatch(true);setReport(undefined);}}>
+            {intl.formatMessage({defaultMessage:"Batch tools",description:"Open batch tools"})}
+          </Button></Column>
+          <Column><Button variant="secondary" stretch disabled={busy} onClick={async()=>{
+            setBusy(true);setReport(undefined);progress("…");
+            try{showChecks(await scanDeck("all",(done,total)=>progress(done+" / "+total)));}
+            catch(e){setReport({ok:false,message:(e as Error).message});}
+            finally{setBusy(false);progress("");}
+          }}>{scanning||intl.formatMessage({defaultMessage:"Check deck",description:"Scan the entire deck for issues"})}</Button></Column>
+        </Columns>}
+        {checks&&<CheckPanel batch={targets=>{flag(targets);showChecks(undefined);setReport(undefined);setBatch(true);if(panel.current)panel.current.scrollTop=0;}} pages={checks} onRead={showChecks} busy={busy} run={run}/>}
+        <div hidden={!batch}>{batch&&<BatchPanel flagged={flagged} busy={busy} run={run} texts={texts}/>}</div>
+        <div hidden={batch||!!checks}><Tabs onSelect={id=>{setActiveTab(id);setReport(undefined);}}>
           <Rows spacing="2u">
             <TabList>
               <Tab id="flow">{intl.formatMessage({ defaultMessage: "Flow", description: "Tab name in the app panel" })}</Tab>
