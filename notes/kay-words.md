@@ -11,3 +11,17 @@
 > This is open source too. CC0.
 >
 > These are free tools for Canva. […]
+
+## 2026-12-13
+
+> And I don't want our Canva tools to be smart. No ai. No learning. Nothing.
+>
+> Here is a tool. Use it.
+>
+> A 100x simple tool. Thanks.
+
+> Across all, check feasibility. Set the 100x outrageous goal. Create a robust plan to get there. Double check that plan.
+>
+> Then all the tools you picked and already exist, build them a 100x.
+>
+> I'll give you Canva dev access later.

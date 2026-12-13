@@ -4,6 +4,8 @@
 
 ## Now
 
+- [ ] Build the deterministic tool upgrades in [100x.md](100x.md) and verify offline before Canva access (Kay, 2026-12-13)
+
 - [ ] Decide what the page is (the placeholder now serves with noindex: 200, checked 2026-12-13)
 
 ## Next
