@@ -2,6 +2,8 @@
 
 *One line per decision, newest first: the date, the decision, why, and who made it. Write it the moment it's made. A decision without its reason gets re-argued. For a decision that's hard to undo, add what it costs if it's wrong.*
 
+- 2026-12-13 Batch tools work on explicit targets, with a fresh check on Apply. Select same lists targets inside the app because Canva exposes no general selection setter. PDF comparisons run locally because the SDK export request accepts a format only. See [100x.md](100x.md). (Implementation decision)
+- 2026-12-13 Copy In requires fresh keyed headers. This breaks import of old files but prevents a page reorder sending edits to the wrong page. Keep the old file and transfer edits to a fresh export. (Implementation decision)
 - 2026-12-09 The repo is public. `main` carries the studio's notes and the placeholder page; the app stays on draft PR #1 until it works inside Canva. (The coordinator)
 - 2026-12-13 Merge PR #1 into `main` now, before the first test inside Canva, so work starts from `main`. (Kay: "First do the main thingie. You have my permission.")
 - 2026-12-09 The licence is CC0 1.0 for our code; `src/scramble` keeps MIT, the font subsets OFL 1.1, and the Canva starter-kit files Canva's licence. Why: "This is open source too. CC0." The split follows each part's own licence; whether Kay is happy with it is still open (`later.md`). Hard to undo: anything released under CC0 stays free for anyone. (Kay; the split from the build thread)

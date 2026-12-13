@@ -5,7 +5,7 @@
 ## For Kay
 
 - **L1. Should it be a public Canva marketplace listing, or a private app for the studio and people we share it with?** Bring it up: once it works inside Canva. From: the 9 Dec handover. Status: waiting.
-- **L2. Which Canva account should own the app in the Developer Portal?** Bring it up: now; it blocks the first test in Canva. From: the 9 Dec handover. Status: waiting.
+- **L2. Which Canva account should own the app in the Developer Portal?** Kay will provide access later (13 Dec). Run the host checks in `100x.md` once available.
 - **L3. Is it OK that "CC0" covers only our code, with the MIT, OFL and Canva-licensed parts kept as they are?** Bring it up: before the PR merges. From: the 9 Dec handover. Status: waiting.
 - **L4. Is the name final? Canva's review may refuse an app name that contains "Canva" (a guess, worth checking).** Bring it up: before a listing. From: the 9 Dec handover. Status: waiting.
 

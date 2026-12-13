@@ -2,7 +2,7 @@
 
 *Read me first, every session and after every compaction. Keep it short and current: replace stale lines rather than adding below them. Point at files and commits by path rather than restating them. Write "verified" only against a check you ran in this session. Dates come from `date`. The files in this folder win over any chat summary.*
 
-*Written 9 Dec 2026. This repo is public: anything private about this project stays in the studio's private notes, never here.*
+*Updated 13 Dec 2026. This repo is public: anything private about this project stays in the studio's private notes, never here.*
 
 ## The project
 
@@ -10,13 +10,13 @@
 - Still to ask Kay: private app or public listing, which Canva account owns it, the licence split, the name (`later.md`).
 - Repo: `bomkino/canva-type-app` (public). `main` holds the app (PR #1 merged 13 Dec, merge 37901ed), the placeholder in `public/` and these notes. `README.md` is the full description. Start new work from `main`.
 - Where it shows: https://canva-type-app.pages.dev (Cloudflare Pages project `canva-type-app`, deploys `main`, serves `public/`, no build command). On the drive: no home yet.
-- Not found: a Codex Cloud environment, the app in the Canva Developer Portal and its `CANVA_APP_ID` (it goes in `.env`, never in git), and any Figma or Framer files.
+- Still needed for Preview: the app in the Canva Developer Portal and its `CANVA_APP_ID` (it goes in `.env`, never in git), and any Figma or Framer files.
 - Learnings to read with this: Canva's SDK docs, https://www.canva.dev/docs/apps/.
 
 ## Where things stand
 
 - Last landed: PR #1 (the app) and PR #2 (these notes), 13 Dec 2026.
-- The code is written and passes its unit tests (57 tests, `tsc` clean, `npm run build` makes `dist/app.js`: verified 13 Dec), but it has never run inside Canva.
+- The batch tools branch adds 21 editor commands, upgrades to all six tabs and local PDF proofs. Read `100x.md` for targets, offline results and what still needs Canva. No live Preview yet.
 - The Pages site serves the placeholder, with noindex (checked 13 Dec).
 - Now, next and blocked: in `tasks.md`, so they live in one place.
 
@@ -26,6 +26,8 @@
 - No approved renders yet.
 
 ## Verified
+
+- 2026-12-13 batch tools build. 83 Jest tests, four Python tests, TypeScript and 2.37 MB bundle. Chromium exercised the panel with simulated SDK data. See `100x.md`.
 
 - 2026-12-09: GitHub reports the licence `CC0-1.0` (`gh api`). PR #1 is a draft, mergeable and clean before this fill (`gh pr view`).
 - 2026-12-13: https://canva-type-app.pages.dev answers 200 with the placeholder, `noindex` in the page and the `X-Robots-Tag` header (curl).

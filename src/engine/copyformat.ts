@@ -50,7 +50,7 @@ export function readCopy(src: string): { boxes: CopyBox[]; problems: CopyProblem
   const seen = new Set<string>();
   src.replace(/\r\n?/g, "\n").split("\n").forEach((line, i) => {
     const ln = i + 1;
-    const head = line.match(/^===\s*Slide\s+(\d{1,3})\s*===\s*$/i);
+    const head = line.match(/^===\s*Slide\s+(\d{1,6})\s*===\s*$/i);
     if (head) {
       slide = Number(head[1]);
       cur = undefined;
@@ -83,7 +83,7 @@ export function readCopy(src: string): { boxes: CopyBox[]; problems: CopyProblem
       problems.push({ line: ln, message: "An indented line must follow a labelled line." });
       return;
     }
-    const lab = line.match(/^([A-Z]+)(?:\s+(\d{1,2}))?:\s?(.*)$/);
+    const lab = line.match(/^([A-Z]+)(?:\s+(\d{1,6}))?:\s?(.*)$/);
     if (!lab) {
       problems.push({ line: ln, message: `Expected "LABEL: text", found "${line.slice(0, 30)}".` });
       return;

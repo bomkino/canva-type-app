@@ -15,6 +15,7 @@ font whose plain digits ARE the old-style ones. Upload the copy to Canva
 Needs fontTools (pip install fonttools).
 """
 import argparse
+import re
 import os
 import sys
 
@@ -59,12 +60,23 @@ def rename(font, family, style):
 
 
 def make(src, family, out_dir, weights):
+    family = family.strip()
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9 -]{0,46}", family):
+        raise ValueError("Use a new family name with letters, digits, spaces or hyphens.")
+    if not weights or len(weights) != len(set(weights)):
+        raise ValueError("Specify distinct weights.")
     os.makedirs(out_dir, exist_ok=True)
     made = []
     base = TTFont(src)
     is_var = "fvar" in base
     axes = {a.axisTag: a for a in base["fvar"].axes} if is_var else {}
-    for w in weights if is_var else [None]:
+    known = {record.toUnicode().casefold() for record in base["name"].names if record.nameID in (1, 16)}
+    if family.casefold() in known:
+        raise ValueError("Choose a new name, distinct from the original family.")
+    axis = axes.get("wght")
+    if axis and any(not axis.minValue <= w <= axis.maxValue for w in weights):
+        raise ValueError("Requested weight outside the source axis.")
+    for w in weights if axis else [None]:
         f = TTFont(src)
         if is_var:
             loc = {"wght": w} if "wght" in axes else {}
@@ -93,7 +105,9 @@ def make(src, family, out_dir, weights):
             print(f"{src}: only {changed} of 10 digits have old-style forms; skipped", file=sys.stderr)
             continue
         wt = w if w is not None else f["OS/2"].usWeightClass
-        style = "Bold" if wt >= 700 else "Regular" if wt <= 400 else {500: "Medium", 600: "SemiBold"}.get(int(wt), "Regular")
+        style = {100:"Thin", 200:"ExtraLight", 300:"Light", 400:"Regular",
+                 500:"Medium", 600:"SemiBold", 700:"Bold", 800:"ExtraBold",
+                 900:"Black"}.get(int(wt), f"Weight{int(wt)}")
         f["OS/2"].usWeightClass = int(wt)
         f["OS/2"].fsSelection = (f["OS/2"].fsSelection & ~0b1100001) | (0b100000 if style == "Bold" else 0b1000000)
         f["head"].macStyle = 1 if style == "Bold" else 0
@@ -102,7 +116,13 @@ def make(src, family, out_dir, weights):
             if t in f:
                 del f[t]
         out = os.path.join(out_dir, f"{family.replace(' ', '')}-{style}.ttf")
+        if os.path.exists(out):
+            raise FileExistsError(out)
+        f.recalcTimestamp = False
         f.save(out)
+        with TTFont(out) as check:
+            if any(check.getBestCmap().get(cp) != f.getBestCmap()[cp] for cp in DIGITS):
+                raise ValueError("Saved digit map differs from the source substitution.")
         made.append(out)
     return made
 

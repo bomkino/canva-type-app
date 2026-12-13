@@ -1,3 +1,6 @@
+import { PagePicker } from "./page_scope";
+import type { PageScope } from "../../canva/actions";
+import { BatchPanel } from "./batch_panel";
 // The panel. Six tabs, one big button each, good defaults; the finer
 // settings sit behind "More settings" so it never feels like a cockpit.
 
@@ -140,6 +143,7 @@ export const App = () => {
   const saved = useMemo(loadSaved, []);
   const [plain, setPlain] = useState<string>("");
   const [count, setCount] = useState(0);
+  const [batch,setBatch]=useState(false);
   const [busy, setBusy] = useState(false);
   const [report, setReport] = useState<Report | undefined>();
   const [flow, setFlow] = useState<FlowSettings>(saved.flow);
@@ -152,14 +156,18 @@ export const App = () => {
   const [roles, setRoles] = useState<RoleStyle[]>([]);
   const [scanned, setScanned] = useState<RoleStyle[]>([]);
   const [scanId, setScanId] = useState(0);
-  const [scope, setScope] = useState<"page" | "deck">("deck");
+  const [flowScope, setFlowScope] = useState<PageScope>("page");
+  const [scope, setScope] = useState<PageScope>("deck");
   const [cleanups, setCleanups] = useState<Set<CleanupId>>(new Set(saved.cleanups));
   const [names, setNames] = useState(saved.names);
   const [styleIds, setStyleIds] = useState<Set<string>>(new Set(saved.styleIds));
   const [custom, setCustom] = useState({ pattern: "", bold: true, italic: false, color: "" });
+  const [shade,setShade]=useState(0);
   const [so, setSo] = useState<StandOutOptions>(DEFAULT_STAND_OUT);
   const [grad, setGrad] = useState<GradientSpec>(gradientPresets(intl)[0].spec);
   const [preview, setPreview] = useState("");
+  const [fontWeight,setFontWeight]=useState("400");
+  const [fontItalic,setFontItalic]=useState(false);
   const [teachName, setTeachName] = useState("");
   const [taught, setTaught] = useState(taughtFontNames());
 
@@ -208,6 +216,9 @@ export const App = () => {
     }
   };
 
+  const flowNumber=(label:string,key:"capLetters"|"gutter"|"maxColumnHeight"|"threshold"|"fitWidth"|"fitMin"|"momentWidth"|"padding",fallback:number,min:number,max:number)=>(
+    <FormField label={label} control={()=><NumberInput key={key+String(flow[key])} defaultValue={flow[key]??fallback} min={min} max={max} onChangeComplete={v=>setFlow(prev=>({...prev,[key]:v}))}/>}/>
+  );
   const needText = !plain;
   const hint = needText
     ? "Select a text box on the page."
@@ -246,7 +257,9 @@ export const App = () => {
             {[report.message, ...(report.notes ?? [])].join(SPACE)}
           </Alert>
         )}
-        <Tabs>
+        <Button variant="secondary" stretch disabled={busy} onClick={()=>{setBatch(!batch);setReport(undefined);}}>{batch?intl.formatMessage({defaultMessage:"Back to type and deck",description:"Close batch tools"}):intl.formatMessage({defaultMessage:"Batch tools",description:"Open batch tools"})}</Button>
+        <div hidden={!batch}>{batch&&<BatchPanel busy={busy} run={run}/>}</div>
+        <div hidden={batch}><Tabs>
           <Rows spacing="2u">
             <TabList>
               <Tab id="flow">{intl.formatMessage({ defaultMessage: "Flow", description: "Tab name in the app panel" })}</Tab>
@@ -276,6 +289,12 @@ export const App = () => {
                       />
                     )}
                   />
+                  <Accordion><AccordionItem title={intl.formatMessage({defaultMessage:"Cap and column settings",description:"Type and image settings"})}><Rows spacing="1u">
+                    <FormField label={intl.formatMessage({defaultMessage:"Position",description:"Type and image settings"})} control={()=><Select stretch value={flow.capMode??"dropped"} onChange={v=>setFlow({...flow,capMode:v as FlowSettings["capMode"]})} options={[{value:"dropped",label:intl.formatMessage({defaultMessage:"Dropped",description:"Type and image settings"})},{value:"raised",label:intl.formatMessage({defaultMessage:"Raised",description:"Type and image settings"})},{value:"hanging",label:intl.formatMessage({defaultMessage:"Hanging in margin",description:"Type and image settings"})}]}/>}/>
+                    {flowNumber(intl.formatMessage({defaultMessage:"Initial letters",description:"Type and image settings"}),"capLetters",1,1,12)}
+                    {flowNumber(intl.formatMessage({defaultMessage:"Column gutter in px",description:"Type and image settings"}),"gutter",40,0,1000)}
+                    {flowNumber(intl.formatMessage({defaultMessage:"Height limit in px · 0 balances freely",description:"Type and image settings"}),"maxColumnHeight",0,0,10000)}
+                  </Rows></AccordionItem></Accordion>
                   <Button variant="secondary" stretch disabled={needText || busy} onClick={() => run(() => addDropCap(plain, Number(capLines), flow))}>{intl.formatMessage({ defaultMessage: "Add drop cap", description: "Button label in the app panel" })}</Button>
                   <FormField
                     label={intl.formatMessage({ defaultMessage: "Columns", description: "Label of a setting in the app panel" })}
@@ -291,7 +310,7 @@ export const App = () => {
                       />
                     )}
                   />
-                  <Button variant="secondary" stretch disabled={needText || busy} onClick={() => run(() => makeColumns(plain, Number(cols), 40, flow))}>{intl.formatMessage({ defaultMessage: "Set columns", description: "Button label in the app panel" })}</Button>
+                  <Button variant="secondary" stretch disabled={needText || busy} onClick={() => run(() => makeColumns(plain, Number(cols), flow.gutter??40, flow))}>{intl.formatMessage({ defaultMessage: "Set columns", description: "Button label in the app panel" })}</Button>
                   <FormField
                     label={intl.formatMessage({ defaultMessage: "Space between paragraphs", description: "Label of a setting in the app panel" })}
                     control={() => (
@@ -309,8 +328,8 @@ export const App = () => {
                   />
                   <Button variant="secondary" stretch disabled={needText || busy} onClick={() => run(() => spaceParagraphs(plain, Number(paraSpace), flow))}>{intl.formatMessage({ defaultMessage: "Set paragraph space", description: "Button label in the app panel" })}</Button>
                   <Text size="small" tone="tertiary">{intl.formatMessage({ defaultMessage: "Edited the words? Press Re-flow. It re-sets everything this app made.", description: "Help text in the app panel" })}</Text>
-                  <Button variant="secondary" stretch disabled={busy} onClick={() => run(() => reflowAll(flow, "page"))}>{intl.formatMessage({ defaultMessage: "Re-flow this page", description: "Button label in the app panel" })}</Button>
-                  <Button variant="tertiary" stretch disabled={busy} onClick={() => run(() => reflowAll(flow, "deck"))}>{intl.formatMessage({ defaultMessage: "Re-flow the whole deck", description: "Button label in the app panel" })}</Button>
+                  <PagePicker scope={flowScope} onChange={setFlowScope}/>
+                  <Button variant="secondary" stretch disabled={busy} onClick={() => run(() => reflowAll(flow, flowScope))}>{intl.formatMessage({ defaultMessage: "Re-flow", description: "Reflow previously set text in scope" })}</Button>
                   <Button variant="tertiary" stretch disabled={needText || busy} onClick={() => run(() => restoreSelected(plain))}>{intl.formatMessage({ defaultMessage: "Back to original text", description: "Button label in the app panel" })}</Button>
                   <Accordion>
                     <AccordionItem title={intl.formatMessage({ defaultMessage: "More settings", description: "Heading of a collapsible section in the app panel" })}>
@@ -347,6 +366,8 @@ export const App = () => {
                           label={intl.formatMessage({ defaultMessage: "Text goes", description: "Label of a setting in the app panel" })}
                           control={() => <Select stretch value={flow.side} options={sides(intl)} onChange={(v) => setFlow({ ...flow, side: v })} />}
                         />
+                        {flowNumber(intl.formatMessage({defaultMessage:"Cut-out alpha threshold",description:"Type and image settings"}),"threshold",24,1,255)}
+                        <FormField label={intl.formatMessage({defaultMessage:"Hanging punctuation · percent of type size",description:"Type and image settings"})} control={()=><Slider min={0} max={100} step={1} value={Math.round((flow.hangAmount??0.42)*100)} onChange={v=>setFlow({...flow,hangAmount:v/100})}/>}/>
                         <Checkbox
                           label={intl.formatMessage({ defaultMessage: "Hang quote marks", description: "Label of a checkbox in the app panel" })}
                           description={intl.formatMessage({ defaultMessage: "Opening quotes sit outside the text edge, so the words line up (moves the box slightly left).", description: "Help text under a setting in the app panel" })}
@@ -383,7 +404,7 @@ export const App = () => {
                 <Rows spacing="2u">
                   <Text size="small">{intl.formatMessage({ defaultMessage: "Make a headline fill its box exactly, in even lines.", description: "Help text in the app panel" })}</Text>
                   <FormField
-                    label={intl.formatMessage({ defaultMessage: "Up to", description: "Label of a setting in the app panel" })}
+                    label={flow.exactLines?intl.formatMessage({defaultMessage:"Exactly",description:"Type and image settings"}):intl.formatMessage({ defaultMessage: "Up to", description: "Label of a setting in the app panel" })}
                     control={() => (
                       <SegmentedControl
                         value={fitLines}
@@ -397,11 +418,18 @@ export const App = () => {
                       />
                     )}
                   />
+                  <Accordion><AccordionItem title={intl.formatMessage({defaultMessage:"Fit limits",description:"Type and image settings"})}><Rows spacing="1u">
+                    <Checkbox label={intl.formatMessage({defaultMessage:"Require exact line count",description:"Type and image settings"})} checked={!!flow.exactLines} onChange={(_,v)=>setFlow({...flow,exactLines:v})}/>
+                    {flowNumber(intl.formatMessage({defaultMessage:"Minimum size in px",description:"Type and image settings"}),"fitMin",8,6,800)}
+                    {flowNumber(intl.formatMessage({defaultMessage:"Maximum line width · 0 uses box",description:"Type and image settings"}),"fitWidth",0,0,10000)}
+                  </Rows></AccordionItem></Accordion>
                   <Button variant="primary" stretch loading={busy} disabled={needText} onClick={() => run(() => fitSelected(plain, Number(fitLines), flow))}>{intl.formatMessage({ defaultMessage: "Fit headline to box", description: "Button label in the app panel" })}</Button>
                   <Title size="xsmall">{intl.formatMessage({ defaultMessage: "Moments", description: "Section heading in the app panel" })}</Title>
                   <Text size="small">{intl.formatMessage({ defaultMessage: "Turn the selected text into a big quote or a big number.", description: "Help text in the app panel" })}</Text>
+                  {flowNumber(intl.formatMessage({defaultMessage:"Quote or number width · 0 uses default",description:"Type and image settings"}),"momentWidth",0,0,10000)}
+                  <Checkbox label={intl.formatMessage({defaultMessage:"Keep source box behind the result",description:"Type and image settings"})} checked={!!flow.keepSource} onChange={(_,v)=>setFlow({...flow,keepSource:v})}/>
                   <Button variant="secondary" stretch disabled={needText || busy} onClick={() => run(() => pullQuote(plain, flow))}>{intl.formatMessage({ defaultMessage: "Pull quote", description: "Button label in the app panel" })}</Button>
-                  <Button variant="secondary" stretch disabled={needText || busy} onClick={() => run(() => bigNumber(plain))}>{intl.formatMessage({ defaultMessage: "Big number", description: "Button label in the app panel" })}</Button>
+                  <Button variant="secondary" stretch disabled={needText || busy} onClick={() => run(() => bigNumber(plain,flow))}>{intl.formatMessage({ defaultMessage: "Big number", description: "Button label in the app panel" })}</Button>
                   <Title size="xsmall">{intl.formatMessage({ defaultMessage: "Tidy the page", description: "Section heading in the app panel" })}</Title>
                   <Text size="small">{intl.formatMessage({ defaultMessage: "One press, like auto layout. Press again after changes.", description: "Help text in the app panel" })}</Text>
                   {(
@@ -412,10 +440,11 @@ export const App = () => {
                       ["cards", "Lay out inside cards"],
                     ] as [TidyKind, string][]
                   ).map(([k, label]) => (
-                    <Button key={k} variant={k === "stack" ? "primary" : "secondary"} stretch disabled={busy} onClick={() => run(() => tidyPage(k, tidyGap, tidyAlign))}>
+                    <Button key={k} variant={k === "stack" ? "primary" : "secondary"} stretch disabled={busy} onClick={() => run(() => tidyPage(k, tidyGap, tidyAlign,flow.padding))}>
                       {label}
                     </Button>
                   ))}
+                  {flowNumber(intl.formatMessage({defaultMessage:"Card padding in px · clear for auto",description:"Type and image settings"}),"padding",16,0,1000)}
                   <FormField label={intl.formatMessage({ defaultMessage: "Gap: {value} px", description: "Label of a setting in the app panel" }, { value: tidyGap })} control={() => <Slider min={0} max={160} step={4} value={tidyGap} onChange={setTidyGap} />} />
                   <FormField
                     label={intl.formatMessage({ defaultMessage: "Inside cards, line up", description: "Label of a setting in the app panel" })}
@@ -438,19 +467,7 @@ export const App = () => {
               {/* ---------------- LOOK ---------------- */}
               <TabPanel id="look">
                 <Rows spacing="2u">
-                  <FormField
-                    label={intl.formatMessage({ defaultMessage: "Where", description: "Label of a setting in the app panel" })}
-                    control={() => (
-                      <SegmentedControl
-                        value={scope}
-                        onChange={(v) => setScope(v as "page" | "deck")}
-                        options={[
-                          { value: "deck", label: intl.formatMessage({ defaultMessage: "Whole deck", description: "Option name in the app panel" }) },
-                          { value: "page", label: intl.formatMessage({ defaultMessage: "This page", description: "Option name in the app panel" }) },
-                        ]}
-                      />
-                    )}
-                  />
+                  <PagePicker scope={scope} onChange={v=>{setScope(v);setRoles([]);setScanned([]);}}/>
                   <Title size="xsmall">{intl.formatMessage({ defaultMessage: "Style Sync", description: "Section heading in the app panel" })}</Title>
                   <Text size="small">{intl.formatMessage({ defaultMessage: "Finds your text styles by size. Change a style once and every matching paragraph follows.", description: "Help text in the app panel" })}</Text>
                   <Button variant="primary" stretch loading={busy} onClick={() => run(async () => {
@@ -520,25 +537,29 @@ export const App = () => {
                   <Title size="xsmall">{intl.formatMessage({ defaultMessage: "Fonts", description: "Section heading in the app panel" })}</Title>
                   <Text size="small">
                     {intl.formatMessage(
-                      { defaultMessage: "Spacing is exact for {count} fonts. For your own brand fonts, add the font file once.", description: "Help text in the Fonts section; count is how many fonts the app can measure" },
+                      { defaultMessage: "{count} families available for measurement. Add a file for each weight and style.", description: "Help text in the Fonts section; count is how many fonts the app can measure" },
                       { count: bundledFontNames().length + taught.length },
                     )}
                   </Text>
                   <FormField label={intl.formatMessage({ defaultMessage: "Font name as it appears in Canva", description: "Label of a setting in the app panel" })} control={() => <TextInput value={teachName} onChange={setTeachName} placeholder={intl.formatMessage({ defaultMessage: "Brand Sans", description: "Example text shown in an empty input" })} />} />
+                  <FormField label={intl.formatMessage({defaultMessage:"File weight",description:"Font registration"})} control={()=><Select stretch value={fontWeight} onChange={setFontWeight}
+                    options={Array.from({length:9},(_,i)=>({value:String(100*(i+1)),label:String(100*(i+1))})).concat({value:"100 1000",label:intl.formatMessage({defaultMessage:"Variable · 100 to 1000",description:"Variable font weight range"})})}/>}/>
+                  <Checkbox label={intl.formatMessage({defaultMessage:"Italic file",description:"Font registration"})} checked={fontItalic} onChange={(_,v)=>setFontItalic(v)}/>
                   <FileInput
                     accept={[".ttf", ".otf", ".woff", ".woff2"]}
                     stretchButton
-                    disabled={!teachName}
-                    onDropAcceptedFiles={async (files) => {
-                      const f = files[0];
-                      if (!f) return;
-                      await teachFont(teachName, f);
+                    disabled={busy||!teachName.trim()}
+                    onDropAcceptedFiles={files=>run(async()=>{
+                      await teachFont(teachName,files[0],fontWeight,fontItalic?"italic":"normal");
                       setTaught(taughtFontNames());
-                      setReport({ ok: true, message: `Added ${teachName}. Spacing with it is now exact.` });
-                    }}
+                      return {ok:true,message:"Saved "+teachName+" on this device."};
+                    })}
                   />
                   {taught.map((t) => (
-                    <FileInputItem key={t} label={t} onDeleteClick={() => { forgetFont(t); setTaught(taughtFontNames()); }} />
+                    <FileInputItem key={t} label={t} onDeleteClick={() => run(async()=>{
+                      await forgetFont(t); setTaught(taughtFontNames());
+                      return {ok:true,message:"Removed "+t+" from this device."};
+                    })} />
                   ))}
                 </Rows>
               </TabPanel>
@@ -590,6 +611,7 @@ export const App = () => {
                   <Accordion>
                     <AccordionItem title={intl.formatMessage({ defaultMessage: "Fine-tune", description: "Heading of a collapsible section in the app panel" })}>
                       <Rows spacing="2u">
+                        <FormField label={intl.formatMessage({defaultMessage:"Fade offset · percent",description:"Type and image settings"})} control={()=><Slider min={-100} max={100} step={1} value={Math.round((so.offset??0)*100)} onChange={v=>setSo({...so,offset:v/100})}/>}/>
                         <FormField label={intl.formatMessage({ defaultMessage: "Reach: {value}%", description: "Label of a setting in the app panel" }, { value: Math.round(so.reach * 100) })} description={intl.formatMessage({ defaultMessage: "How far the colour comes into the picture.", description: "Help text under a setting in the app panel" })} control={() => <Slider min={10} max={100} value={Math.round(so.reach * 100)} onChange={(v) => setSo({ ...so, reach: v / 100 })} />} />
                         <FormField label={intl.formatMessage({ defaultMessage: "Softness: {value}%", description: "Label of a setting in the app panel" }, { value: Math.round(so.softness * 100) })} control={() => <Slider min={5} max={100} value={Math.round(so.softness * 100)} onChange={(v) => setSo({ ...so, softness: v / 100 })} />} />
                         <FormField label={intl.formatMessage({ defaultMessage: "Melt the other edges: {value}%", description: "Label of a setting in the app panel" }, { value: Math.round(so.edges * 100) })} control={() => <Slider min={0} max={100} value={Math.round(so.edges * 100)} onChange={(v) => setSo({ ...so, edges: v / 100 })} />} />
@@ -601,9 +623,12 @@ export const App = () => {
                       </Rows>
                     </AccordionItem>
                   </Accordion>
+                  <Button variant="tertiary" onClick={()=>run(async()=>{localStorage.setItem("cta-paint-1",JSON.stringify({so,shade,grad}));return {ok:true,message:"Saved fade, shade and gradient."};})}>{intl.formatMessage({defaultMessage:"Save these effects",description:"Type and image settings"})}</Button>
+                  <Button variant="tertiary" onClick={()=>run(async()=>{const saved=localStorage.getItem("cta-paint-1");if(!saved)throw new Error("Save effects first.");const paint=JSON.parse(saved);setSo(paint.so);setGrad(paint.grad);setShade(paint.shade);return {ok:true,message:"Loaded effects."};})}>{intl.formatMessage({defaultMessage:"Load saved effects",description:"Type and image settings"})}</Button>
                   <Title size="xsmall">{intl.formatMessage({ defaultMessage: "Quick shade", description: "Section heading in the app panel" })}</Title>
                   <Text size="small">{intl.formatMessage({ defaultMessage: "No room to melt the picture? Adds a soft shade right behind the selected text.", description: "Help text in the app panel" })}</Text>
-                  <Button variant="secondary" stretch disabled={needText || busy} onClick={() => run(() => addShade(plain))}>{intl.formatMessage({ defaultMessage: "Shade behind text", description: "Button label in the app panel" })}</Button>
+                  <FormField label={intl.formatMessage({defaultMessage:"Shade strength · 0 uses image contrast",description:"Type and image settings"})} control={()=><Slider min={0} max={100} step={1} value={shade} onChange={v=>setShade(v)}/>}/>
+                  <Button variant="secondary" stretch disabled={needText || busy} onClick={() => run(() => addShade(plain,shade?shade/100:undefined))}>{intl.formatMessage({ defaultMessage: "Shade behind text", description: "Button label in the app panel" })}</Button>
                   <Accordion>
                     <AccordionItem title={intl.formatMessage({ defaultMessage: "Plain gradient backgrounds (extra)", description: "Heading of a collapsible section in the app panel" })}>
                       <Rows spacing="2u">
@@ -722,7 +747,7 @@ export const App = () => {
               </TabPanel>
             </TabPanels>
           </Rows>
-        </Tabs>
+        </Tabs></div>
       </Rows>
     </div>
   );

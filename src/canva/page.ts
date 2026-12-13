@@ -47,7 +47,7 @@ export function findTextByPlain(list: Placed[], plain: string): (Placed & { el: 
   const texts = list.filter((p): p is Placed & { el: TextEl } => p.el.type === "text");
   const exact = texts.filter((p) => norm(p.el.text.readPlaintext()) === want);
   if (exact.length > 1) throw new Error("Two text boxes on this page have the same words. Change one slightly, then try again.");
-  return exact[0] ?? texts.find((p) => want.length > 8 && norm(p.el.text.readPlaintext()).includes(want));
+  return exact[0];
 }
 
 export const overlaps = (a: Rect, b: Rect, pad = 0) =>
@@ -126,6 +126,7 @@ export async function obstaclesFor(
   target: Placed,
   list: Placed[],
   mode: ShapeMode,
+  threshold=24,
 ): Promise<{ obstacles: Obstacle[]; notes: string[] }> {
   const notes: string[] = [];
   const obstacles: Obstacle[] = [];
@@ -157,7 +158,7 @@ export async function obstaclesFor(
           obstacles.push({ kind: "box", rect: p.rect });
           continue;
         }
-        let rows = maskRowsFromAlpha(px.data, px.w, px.h, 240);
+        let rows = maskRowsFromAlpha(px.data, px.w, px.h, 240,threshold);
         const flip = media as unknown as { flipX?: boolean; flipY?: boolean };
         if (flip.flipX) rows = rows.map((r) => (r ? ([1 - r[1], 1 - r[0]] as [number, number]) : r));
         if (flip.flipY) rows = [...rows].reverse();

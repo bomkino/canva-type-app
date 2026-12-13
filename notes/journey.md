@@ -2,10 +2,6 @@
 
 *The creative path, as it happens: what the client gave us, what we looked at, what we noticed, what we chose and why. A few lines a day, newest last. It's the raw material for the journey the client sees, which starts at what they gave us and leaves out internal drafts and tools (`website-learnings/guides/client-care.md`, "Telling the client's story"). Dates come from `date`.*
 
-## What they gave us ([YYYY-MM-DD])
+## 2026-12-13
 
-- **[Their name, logo, words or work].** [One line on what it is and where it came from.]
-
-## [YYYY-MM-DD]: [what moved]
-
-- **[What we noticed or chose].** [Why, in a line, and who chose: Kay, the client or us.]
+Kay asked for simple, deterministic tools that remove repetitive work. We set one reviewed action across 100 eligible pages as the target. The SDK rules shaped the design. Select same stays in the panel, copy follows checked page keys, and export comparisons run on local PDFs. A narrow browser fixture exposed an Apply button losing clicks and a headline starting 80 rows down. Both were fixed and checked again.

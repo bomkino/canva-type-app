@@ -7,3 +7,5 @@
 dist
 node_modules
 .swc
+__pycache__/
+/proof/

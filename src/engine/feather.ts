@@ -29,6 +29,7 @@ export type FeatherSpec = {
   color2?: string;
   /** How far across the picture the fade reaches, 0..1 (0.55 default). */
   reach: number;
+  offset?:number;
   /** 0 = crisp transition, 1 = very long soft one. */
   softness: number;
   /** Also melt the other picture edges into the colour, 0..1. */
@@ -213,6 +214,7 @@ export function renderFeather(spec: FeatherSpec, w: number, h: number, sub?: Sub
       // distance from the colour's side, 0 at that edge, 1 at the far edge
       let d = spec.from === "left" ? nx : spec.from === "right" ? 1 - nx : spec.from === "top" ? ny : 1 - ny;
       const along = spec.from === "left" || spec.from === "right" ? ny : nx;
+      d -= spec.offset??0;
       d += wob(along) * 0.06 * warp + wob(along * 2.7 + d * 1.3 + 4) * 0.025 * warp;
       let a = 1 - smoother((d - solidUntil) / Math.max(0.02, reach - solidUntil));
       // melt the other edges a little, so the picture sits in the colour like a print in ink

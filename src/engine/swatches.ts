@@ -95,3 +95,31 @@ export function mergesWith(current: (string | undefined)[], next: (string | unde
   });
   return out;
 }
+
+/** Expand one chosen pair to its exact sRGB mixtures with black and white.
+ * Only stage swatches already on the list. Leave existing manual edits alone.
+ */
+export function stageShades(colours:string[],pending:Record<number,string>) {
+  const keys=Object.keys(pending).map(Number);
+  const i=keys[0];
+  const from=normHex(colours[i]),to=normHex(pending[i]);
+  if(keys.length!==1||!from||!to||from===to)throw new Error("Change one base swatch first.");
+  const map=new Map<string,string>();
+  for(const edge of [0,255])for(let k=1;k<=9;k++){
+    const mix=(value:string)=>{
+      const [r,g,b]=hexToRgb(value);
+      const blend=(v:number)=>(v*(10-k)+edge*k)/10;
+      return toHex([blend(r),blend(g),blend(b)]);
+    };
+    const a=mix(from),b=mix(to);
+    if(a===from||a===b||!colours.some(c=>normHex(c)===a))continue;
+    if(map.has(a)&&map.get(a)!==b)throw new Error("Two ratios give the same shade. Change that swatch directly.");
+    map.set(a,b);
+  }
+  const result={...pending};
+  colours.forEach((colour,index)=>{
+    const replacement=map.get(normHex(colour)??"");
+    if(replacement)result[index]=replacement;
+  });
+  return result;
+}

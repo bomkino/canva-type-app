@@ -1,3 +1,4 @@
+import { uncompose } from "./composition";
 // Invisible markers so every change the app makes can be found and undone.
 // Our line breaks are ZWSP + break char; our padding is ZWSP + pad run + WJ.
 // Canva keeps these characters as ordinary text, so nothing is stored elsewhere.
@@ -32,7 +33,7 @@ const THREAD_RE = /\u2063[\u200C\u200D]+\u2063/g; // thread id tag, see encodeTh
 
 /** Remove everything the app added and return the author's original text. */
 export function stripOurs(text: string): string {
-  return text
+  return uncompose(text)
     .replace(THREAD_RE, "")
     .replace(PAD_RE, "")
     .replace(HANG_RE, "")
@@ -41,7 +42,7 @@ export function stripOurs(text: string): string {
 
 /** True when the text carries any of our marks. */
 export function hasOurs(text: string): boolean {
-  return text.includes(ZWSP) || /\u2063/.test(text);
+  return text.includes(ZWSP) || text.includes("\u2060\u00A0\u2060") || /\u2063/.test(text);
 }
 
 /** Encode a small integer pair as invisible characters: thread id and box index. */

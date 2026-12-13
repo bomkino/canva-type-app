@@ -1,3 +1,4 @@
+import { COMPOSITION, KEEP } from "../engine/composition";
 // Apply a laid-out string to a Canva text range without losing inline styles.
 // We only insert or remove our own invisible marks and swap the spaces where
 // lines break; every other character (and its formatting) stays untouched.
@@ -25,6 +26,7 @@ function applyEdits(range: RichtextRange, edits: Edit[]) {
 export function stripRange(range: RichtextRange): string {
   const t = range.readPlaintext();
   const edits: Edit[] = [];
+  for(const m of t.matchAll(COMPOSITION)) edits.push({index:m.index,length:m[0].length,text:m[0]===KEEP?" ":""});
   for (const re of [THREAD_RE, PAD_RE]) {
     for (const m of t.matchAll(re)) if (m.index !== undefined) edits.push({ index: m.index, length: m[0].length, text: "" });
   }

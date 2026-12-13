@@ -1,3 +1,6 @@
+import { keepPhrases } from "../engine/composition";
+import { numbering, namedValues, type Numbering } from "../engine/details";
+import { pagesFor } from "../engine/batch";
 // Deck-wide tools: global colours, Deck Details, parent slides, index tabs,
 // strict Copy In / story view, Text Scramble and the handover pack.
 // Everything is deterministic: the same deck and settings give the same result.
@@ -11,8 +14,9 @@ import type { RoleId } from "../engine/roles";
 import { hasTabRuns, layoutTabs, stripTabs, TAB_RE } from "../engine/tabs";
 import type { Leader } from "../engine/tabs";
 import type { Details } from "../engine/fields";
-import { fieldEdits, fieldsPlain, folio, keepPlaceholders } from "../engine/fields";
-import type { CopyBox, RoleLabel } from "../engine/copyformat";
+import { fieldEdits, fieldsPlain, unfill, keepPlaceholders } from "../engine/fields";
+import { pageProof, storyIn, storyOut, type IdentifiedBox } from "../engine/story";
+import type { RoleLabel } from "../engine/copyformat";
 import { labelOf, matchCopy, readCopy, writeCopy } from "../engine/copyformat";
 import type { Palette } from "../engine/swatches";
 import { normHex, switchProblems } from "../engine/swatches";
@@ -27,7 +31,9 @@ import {
   CAP_INDEX,
   DEFAULT_FLOW,
   clean,
+  type PageScope,
   eachPage,
+  splitCopiedThreads,
   flowOne,
   layoutThread,
   lockedNote,
@@ -78,37 +84,8 @@ export function saveFor<T>(kind: string, key: string, value: T): boolean {
   }
 }
 
-/** Run over every page (or just this one), with helpers, in one session and one sync. */
-async function overPages(scope: "page" | "deck", fn: (page: Page, helpers: Helpers, index: number, total: number) => Promise<void>): Promise<{ locked: number }> {
-  let locked = 0;
-  if (scope === "page") {
-    await openDesign({ type: "current_page" }, async (s) => {
-      if (s.page.type !== "absolute") return;
-      if (s.page.locked) {
-        locked++;
-        return;
-      }
-      await fn(s.page, s.helpers, 0, 1);
-      await s.sync();
-    });
-    return { locked };
-  }
-  await openDesign({ type: "all_pages" }, async (s) => {
-    const refs = s.pageRefs.toArray();
-    for (let i = 0; i < refs.length; i++) {
-      const ref = refs[i];
-      if (ref.type !== "absolute") continue;
-      if (ref.locked) {
-        locked++;
-        continue;
-      }
-      await s.helpers.openPage(ref, async (o) => {
-        if (o.page.type === "absolute") await fn(o.page, o.helpers, i, refs.length);
-      });
-    }
-    await s.sync();
-  });
-  return { locked };
+function overPages(scope: PageScope, fn: (page: Page, helpers: Helpers, index: number, total: number) => Promise<void>) {
+  return eachPage(scope, fn, true);
 }
 
 /** Every element including the insides of groups. `locked` is true inside a locked group too. */
@@ -134,7 +111,7 @@ type Col = { ref?: { type?: string; color?: string }; set: (s: { type: "solid"; 
 type PathLike = { fill?: { colorContainer?: Col }; stroke?: { colorContainer?: Col } };
 
 /** Find every colour in the deck (or page): text, filled boxes, shapes, page backgrounds. */
-export async function scanColours(scope: "page" | "deck"): Promise<FoundColour[]> {
+export async function scanColours(scope: PageScope): Promise<FoundColour[]> {
   const found = new Map<string, FoundColour>();
   const add = (c: string | undefined, where: "text" | "fill" | "shape" | "page", n = 1) => {
     const h = normHex(c);
@@ -165,7 +142,7 @@ export async function scanColours(scope: "page" | "deck"): Promise<FoundColour[]
 }
 
 /** Replace colours exactly (same hex only) everywhere in scope. Pictures keep their colours. */
-export async function replaceColours(map: Map<string, string>, scope: "page" | "deck"): Promise<Report> {
+export async function replaceColours(map: Map<string, string>, scope: PageScope): Promise<Report> {
   if (map.size === 0) return { ok: false, message: "Nothing to change: no colour has a new value." };
   let changed = 0;
   let lockedEls = 0;
@@ -227,16 +204,25 @@ export async function switchMode(p: Palette, map: Map<string, string>, to: "nigh
 
 // ---------- DECK DETAILS ----------
 
-export type DetailSettings = { values: Details; firstNumbered: number; pad: boolean };
+export type DetailSettings = Numbering;
 export const DEFAULT_DETAILS: DetailSettings = { values: {}, firstNumbered: 1, pad: true };
 
-export function detailsFor(d: DetailSettings, index: number, total: number): Details {
-  // a missing or broken setting (old saved settings, an emptied number box) counts as "start on page 1"
-  const first = Number.isFinite(d.firstNumbered) ? Math.max(1, Math.floor(d.firstNumbered)) : 1;
-  const count = total - first + 1;
-  const n = index + 1 - first + 1;
-  const f = folio(Math.max(0, n), Math.max(1, count), d.pad);
-  return { ...d.values, page: n >= 1 ? f.page : "", pages: d.values.pages?.trim() ? d.values.pages : f.pages };
+export function detailsFor(d:DetailSettings,index:number,total:number):Details {
+  return numbering(d,total)[index];
+}
+
+async function prepareDetails(d:DetailSettings){
+  const metadata=Array.from((await getDesignMetadata()).pageMetadata);
+  const ids=metadata.map(p=>p.type==="absolute"?p.id:undefined);
+  const labels=numbering(d,ids.length);
+  const key=await designKey();
+  const prior=loadFor<Record<string,{target:number;id:string}>>("refs",key,{});
+  const {values,links}=namedValues(d.custom??"",ids,labels.map(l=>l.page),prior);
+  if((Object.keys(links).length||Object.keys(prior).length)&&(key.startsWith("title:")||key==="untitled"||!saveFor("refs",key,links)))throw new Error("Page references need design identity and storage.");
+  return (page:Page,n:number,total:number)=>{
+    if(total!==ids.length||!labels[n]||(ids[n]&&ids[n]!==page.id))throw new Error("Page order changed. Retry.");
+    return {...values,...labels[n]};
+  };
 }
 
 function fillPage(page: Page, values: Details): { edits: number; locked: number } {
@@ -260,8 +246,16 @@ function fillPage(page: Page, values: Details): { edits: number; locked: number 
 export async function applyDetails(d: DetailSettings): Promise<Report> {
   let edits = 0;
   let lockedEls = 0;
-  const { locked } = await overPages("deck", async (page, _h, i, total) => {
-    const r = fillPage(page, detailsFor(d, i, total));
+  const prepared=await prepareDetails(d);
+  const { locked } = await overPages("deck", async (page, h, i, total) => {
+    const values=prepared(page,i,total);
+    if(d.addNumbers&&values.page&&page.dimensions&&!placedElements(page).some(p=>p.el.type==="text"&&/\{page\}/i.test(unfill(p.el.text.readPlaintext())))){
+      const {width,height}=page.dimensions;
+      page.elements.insertBefore(undefined,h.elementStateBuilder.createTextElement({
+        left:width*0.75,top:height*0.92,width:width*0.2,text:{regions:[{text:"{page}",formatting:{fontSize:Math.max(6,Math.round(height/45)),textAlign:"end"}}]}
+      }));
+    }
+    const r = fillPage(page, values);
     edits += r.edits;
     lockedEls += r.locked;
   });
@@ -276,13 +270,27 @@ export async function applyDetails(d: DetailSettings): Promise<Report> {
 // ---------- PARENT SLIDES ----------
 
 const PMARK = "\u2061";
-const ptag = (k: number) => PMARK + k.toString(2).padStart(8, "0").replace(/1/g, "\u200D").replace(/0/g, "\u200C") + PMARK;
-const PTAG_RE = /\u2061([\u200C\u200D]{8})\u2061/;
-const ptagOf = (t: string) => {
+const ptag = (k: number,owner:string) => PMARK + owner + k.toString(2).padStart(8, "0").replace(/1/g, "\u200D").replace(/0/g, "\u200C") + PMARK;
+export const PTAG_RE = /\u2061(?:([\u200C\u200D]{64})(\u200D)?)?([\u200C\u200D]{8})\u2061/;
+const ptagOf = (t: string,owner:string) => {
   const m = t.match(PTAG_RE);
-  return m && m[1] ? parseInt(m[1].replace(/\u200D/g, "1").replace(/\u200C/g, "0"), 2) : undefined;
+  return m && m[1]===owner ? parseInt(m[3].replace(/\u200D/g, "1").replace(/\u200C/g, "0"), 2) : undefined;
 };
 export const isParentCopy = (t: string) => PTAG_RE.test(t);
+
+export function detachParent(plain:string):Promise<Report>{
+  return onCurrentPage(async page=>{
+    const target=findTextByPlain(placedElements(page),plain);
+    if(!target)return notFound;
+    if(target.el.locked||target.inGroup)return lockedNote;
+    const range=target.el.text;
+    const m=range.readPlaintext().match(PTAG_RE);
+    if(!m||m.index===undefined)return {ok:false,message:"Select a parent text copy."};
+    const text=m[1]?PMARK+m[1]+"\u200D"+m[3]+PMARK:"";
+    range.replaceText({index:m.index,length:m[0].length},text);
+    return {ok:true,message:"Detached this text from its parent."};
+  });
+}
 
 export type ParentSettings = { parent: number; targets: string; onTop: boolean };
 export const DEFAULT_PARENT: ParentSettings = { parent: 1, targets: "", onTop: false };
@@ -290,30 +298,19 @@ export type ParentRecord = { sigs: string[]; textPos: Record<string, [number, nu
 
 /** "2-20, 22" → [2..20, 22]. Strict: anything else is an error. */
 export function parsePages(s: string, total: number): number[] | string {
-  const out = new Set<number>();
-  for (const part of s.split(",").map((x) => x.trim()).filter(Boolean)) {
-    const m = part.match(/^(\d+)(?:\s*[-–]\s*(\d+))?$/);
-    if (!m) return `"${part}" isn't a page or a range like 2-20.`;
-    const a = Number(m[1]);
-    const b = m[2] ? Number(m[2]) : a;
-    if (a < 1 || b > total || a > b) return `${part}: pages run 1 to ${total}.`;
-    for (let i = a; i <= b; i++) out.add(i);
-  }
-  return out.size ? [...out].sort((x, y) => x - y) : "Type the pages to push to, like 2-20.";
+  try {return pagesFor(s,total);} catch(e){return (e as Error).message;}
 }
 
-const r1 = (n: number) => Math.round(n);
 function sigOf(el: El): string | undefined {
-  const box = `${r1(el.left)}|${r1(el.top)}|${r1(el.width)}|${r1(el.height)}`;
-  if (el.type === "rect") {
-    const media = el.fill.mediaContainer.ref as { type?: string; imageRef?: string } | undefined;
-    const col = (el.fill.colorContainer.ref as { color?: string } | undefined)?.color;
-    return `r|${box}|${media?.imageRef ?? ""}|${col ?? ""}`;
+  if(el.type!=="rect"&&el.type!=="shape")return;
+  const box=[el.type,el.left,el.top,el.width,el.height,el.rotation,el.transparency];
+  if(el.type==="rect"){
+    const m=el.fill.mediaContainer.ref;
+    return JSON.stringify([...box,m?.type==="image"?[m.imageRef,!!m.flipX,!!m.flipY]:m?.type,el.fill.colorContainer.ref,strokeOpts(el)]);
   }
-  if (el.type === "shape") {
-    let ds = "";
-    el.paths.forEach((p) => (ds += p.d.length + ":" + p.d.slice(0, 40) + ";"));
-    return `s|${box}|${ds}`;
+  if(el.type==="shape"){
+    const v=el.viewBox;
+    return JSON.stringify([...box,[v.left,v.top,v.width,v.height],el.paths.toArray().map(p=>[p.d,p.fill.colorContainer.ref,p.fill.mediaContainer.ref,strokeOpts(p)])]);
   }
   return undefined;
 }
@@ -358,10 +355,11 @@ export function copyFate(at: [number, number], was: [number, number] | undefined
   return Math.abs(ref[0] - at[0]) > 1 || Math.abs(ref[1] - at[1]) > 1 ? "detached" : "replace";
 }
 
-function copiesOf(page: Page, skipped: string[]): Copyable[] {
+function copiesOf(page: Page, skipped: string[],owner:string): Copyable[] {
   const out: Copyable[] = [];
   let k = 0;
   page.elements.forEach((el) => {
+    if(isLocked(el)||(el.type==="text"&&isParentCopy(el.text.readPlaintext()))){skipped.push("locked or inherited item");return;}
     const base = { top: el.top, left: el.left, rotation: (el as { rotation?: number }).rotation, transparency: (el as { transparency?: number }).transparency };
     const at = { left: el.left, top: el.top };
     if (el.type === "text") {
@@ -378,7 +376,7 @@ function copiesOf(page: Page, skipped: string[]): Copyable[] {
       const kk = k++;
       const regions = withoutParentTag(el.text.readTextRegions().map((r) => ({ text: r.text, formatting: clean(r.formatting ?? {}) })));
       // tag the copy at its start so the next push can find it
-      const withTag = [{ text: ptag(kk), formatting: regions[0]?.formatting }, ...regions];
+      const withTag = [{ text: ptag(kk,owner), formatting: regions[0]?.formatting }, ...regions];
       out.push({ k: kk, text: true, ...at, make: (h) => h.elementStateBuilder.createTextElement({ ...base, width: el.width, text: { regions: withTag as TextRegion[] } } as never) });
       return;
     }
@@ -446,7 +444,11 @@ export async function pushParent(ps: ParentSettings, details: DetailSettings | u
   const key = await designKey();
   // the record says which boxes are copies; a key shared by two decks with one title could delete the wrong box
   if (key.startsWith("title:") || key === "untitled") return { ok: false, message: "Canva didn't tell the app which design this is, so Push is off for now (it could mix up two decks with the same name). Reopen the app and try again." };
-  const last = loadFor<ParentRecord>("parent-record", key, { sigs: [], textPos: {} });
+  const prepared=details?await prepareDetails(details):undefined;
+  let recordKey="";
+  type Records=Record<string,ParentRecord>;
+  let records:Records={};
+  let owner="";
   const skipped: string[] = [];
   const detached: string[] = [];
   const lockedCopies: string[] = [];
@@ -454,7 +456,7 @@ export async function pushParent(ps: ParentSettings, details: DetailSettings | u
   const pushedPages: number[] = [];
   let error: string | undefined;
   let count = 0;
-  const now: ParentRecord = { sigs: [], textPos: {} };
+
   await openDesign({ type: "all_pages" }, async (s) => {
     const refs = s.pageRefs.toArray();
     const targets = parsePages(ps.targets, refs.length);
@@ -475,16 +477,17 @@ export async function pushParent(ps: ParentSettings, details: DetailSettings | u
     await s.helpers.openPage(pref, async (o) => {
       if (o.page.type !== "absolute") return;
       // copies carry a tag; the parent's own text is left as it is
-      items = copiesOf(o.page, skipped);
+      recordKey=key+"-"+o.page.id;
+      const bytes=new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(recordKey)));
+      owner=Array.from(bytes.slice(0,8),b=>b.toString(2).padStart(8,"0")).join("").replace(/1/g,"\u200D").replace(/0/g,"\u200C");
+      records=loadFor<Records>("parents-2",recordKey,{});
+      items = copiesOf(o.page, skipped,owner);
     });
     if (items.length === 0) {
       error = "The parent page has nothing to push.";
       return;
     }
     count = items.length;
-    // only what we really copy is remembered: a skipped item's look must never mark an author's element as ours
-    for (const it of items) if (it.sig) now.sigs.push(it.sig);
-    const parentPos = new Map(items.filter((it) => it.text).map((it) => [it.k, [it.left, it.top] as [number, number]]));
     for (const t of targets) {
       if (t === ps.parent) continue;
       const ref = refs[t - 1];
@@ -495,15 +498,29 @@ export async function pushParent(ps: ParentSettings, details: DetailSettings | u
       await s.helpers.openPage(ref, async (o) => {
         if (o.page.type !== "absolute") return;
         const page = o.page;
+        const last=records[page.id]??{sigs:[],textPos:{}};
+        const now:ParentRecord={sigs:[],textPos:{}};
         const keepK = new Set<number>();
+        const seenK=new Set<number>();
+        const media=new Map<string,El[]>();
+        for(const el of page.elements.toArray()){
+          const sig=sigOf(el);
+          if(sig)media.set(sig,[...(media.get(sig)??[]),el]);
+        }
         const replacedK = new Set<number>();
         const doomed: El[] = [];
         page.elements.forEach((el) => {
           if (el.type === "text") {
-            const k = ptagOf(el.text.readPlaintext());
-            if (k === undefined) return;
-            const was = last.textPos?.[`${t}|${k}`];
-            const fate = copyFate([el.left, el.top], was, parentPos.get(k), isLocked(el));
+            const plain=el.text.readPlaintext();
+            const tag=plain.match(PTAG_RE);
+            if(tag&&!tag[1])throw new Error("Legacy parent copy on page "+t+". Remove the old link first.");
+            const k = ptagOf(plain,owner);
+            if(k===undefined)return;
+            if(seenK.has(k))throw new Error("Duplicate parent link on page "+t+". Resolve copies first.");
+            seenK.add(k);
+            if(tag?.[2]){keepK.add(k);detached.push("page "+t);return;}
+            const was=last.textPos?.[k];
+            const fate=copyFate([el.left,el.top],was,undefined,isLocked(el));
             if (fate === "replace") {
               replacedK.add(k);
               doomed.push(el);
@@ -511,20 +528,28 @@ export async function pushParent(ps: ParentSettings, details: DetailSettings | u
             }
             keepK.add(k);
             // a kept copy keeps its old record, so it still counts as moved on the next push
-            if (was) now.textPos[`${t}|${k}`] = was;
+            if (was) now.textPos[k] = was;
             (fate === "locked" ? lockedCopies : fate === "detached" ? detached : unknown).push(`page ${t}`);
             return;
           }
           const sg = sigOf(el);
-          if (sg && (last.sigs ?? []).includes(sg) && !isLocked(el)) doomed.push(el);
+          if(sg&&last.sigs.includes(sg)){
+            if(media.get(sg)?.length!==1||isLocked(el))throw new Error("Locked or ambiguous graphic on page "+t+". Exclude that page.");
+            doomed.push(el);
+          }
         });
+        for(const it of items)if(it.sig){
+          if((media.has(it.sig)&&!last.sigs.includes(it.sig))||now.sigs.includes(it.sig))throw new Error("Conflicting graphic on page "+t+". Exclude that page.");
+          now.sigs.push(it.sig);
+        }
+        records[page.id]=now;
         for (const el of doomed) page.elements.delete(el);
         const list = items.filter((it) => !(it.text && keepK.has(it.k) && !replacedK.has(it.k)));
         if (ps.onTop) for (const it of list) page.elements.insertBefore(undefined, it.make(o.helpers) as never);
         else for (const it of [...list].reverse()) page.elements.insertAfter(undefined, it.make(o.helpers) as never);
         // remember where the new text copies sit, to spot hand-moved ones next time
-        for (const it of list) if (it.text) now.textPos[`${t}|${it.k}`] = [it.left, it.top];
-        if (details) fillPage(page, detailsFor(details, t - 1, refs.length));
+        for (const it of list) if (it.text) now.textPos[it.k] = [it.left, it.top];
+        if (prepared) fillPage(page, prepared(page, t-1,refs.length));
         pushedPages.push(t);
       });
     }
@@ -538,13 +563,13 @@ export async function pushParent(ps: ParentSettings, details: DetailSettings | u
   if (unknown.length) notes.push(`Copies we couldn't place (no record of the last push here, and the parent no longer has that text) left alone: ${pages(unknown)}. Delete them by hand if they're old.`);
   if (skipped.length) notes.push(`Not copied: ${pages(skipped)}.`);
   if (pushedPages.length === 0) return { ok: false, message: "Nothing was pushed: none of those pages can be changed.", notes };
-  if (!saveFor("parent-record", key, mergeParentRecord(last, pushedPages, now))) notes.push("Couldn't save the record of this push in this browser. The next push may not find these boxes and shapes: check for doubles.");
+  if (!saveFor("parents-2",recordKey,records)) notes.push("Couldn't save the record of this push in this browser. The next push may not find these boxes and shapes: check for doubles.");
   return { ok: true, message: `Pushed ${count} parent ${count === 1 ? "item" : "items"} to ${pushedPages.length} ${pushedPages.length === 1 ? "page" : "pages"}.`, notes };
 }
 
 // ---------- INDEX (tabs and dot leaders) ----------
 
-export function setTabs(plain: string, leader: Leader, kind: "index" | "table"): Promise<Report> {
+export function setTabs(plain: string, leader: Leader, kind: "index" | "table",decimal?:"."|","): Promise<Report> {
   return onCurrentPage(async (page) => {
     const list = placedElements(page);
     const target = findTextByPlain(list, plain);
@@ -562,7 +587,7 @@ export function setTabs(plain: string, leader: Leader, kind: "index" | "table"):
     if (FLOWED.test(text)) return { ok: false, message: "This box was flowed. Press Back to original text first." };
     const m = await measureFor(range);
     const per = await paragraphSpecs(range, m);
-    const res = layoutTabs({ text, width: target.rect.width, font: m.spec, rowFonts: per.fonts, leader, kind }, measurer());
+    const res = layoutTabs({ text, width: target.rect.width, font: m.spec, rowFonts: per.fonts, leader, kind,decimal }, measurer());
     // swap each tab for its run, from the end
     const laidRuns = [...res.text.matchAll(TAB_RE)].map((x) => x[0]);
     const tabs = [...text.matchAll(/\t/g)].map((x) => x.index as number);
@@ -607,36 +632,30 @@ export function csvToTabs(src: string): string {
 }
 
 /** Place a new text box holding the table, then line it up. */
-export async function placeTable(csv: string, leader: Leader): Promise<Report> {
+export async function placeTable(csv: string, leader: Leader,decimal?:"."|","): Promise<Report> {
   const body = csvToTabs(csv);
   if (!body.trim()) return { ok: false, message: "Paste a table first (from a spreadsheet, or CSV)." };
   if (!body.includes("\t")) return { ok: false, message: "That has one column, so there is nothing to line up. Paste rows with commas, semicolons or tabs between the cells." };
-  const r = await onCurrentPage(async (page, helpers) => {
-    const dims = page.dimensions ?? { width: 1920, height: 1080 };
-    const st = helpers.elementStateBuilder.createTextElement({
-      top: Math.round(dims.height * 0.2),
-      left: Math.round(dims.width * 0.08),
-      width: Math.round(dims.width * 0.84),
-      text: { regions: [{ text: body, formatting: { fontSize: Math.round(dims.height / 36), lineHeightEm: 1.5 } }] },
+  return onCurrentPage(async (page, helpers) => {
+    const dims=page.dimensions??{width:1920,height:1080};
+    const st=helpers.elementStateBuilder.createTextElement({
+      top:Math.round(dims.height*0.2),left:Math.round(dims.width*0.08),width:Math.round(dims.width*0.84),
+      text:{regions:[{text:body,formatting:{fontSize:Math.round(dims.height/36),lineHeightEm:1.5}}]},
     });
-    page.elements.insertBefore(undefined, st);
-    return { ok: true, message: "" };
+    const el=page.elements.insertBefore(undefined,st);
+    const measured=await measureFor(el.text);
+    const laid=layoutTabs({text:body,width:el.width,font:measured.spec,leader,kind:"table",decimal},measurer());
+    if(laid.warnings.length)return {ok:false,message:laid.warnings[0]};
+    el.text.replaceText({index:0,length:body.length},laid.text);
+    return {ok:true,message:"Placed and aligned the table.",notes:measured.exact?[]:["Font measurement is approximate."]};
   });
-  if (!r.ok) return r;
-  // the box is on the page now, whatever the line-up says
-  try {
-    const lined = await setTabs(body, leader, "table");
-    return lined.ok ? lined : { ...lined, message: `The table was placed but not lined up. ${lined.message}` };
-  } catch (err) {
-    return { ok: false, message: `The table was placed but not lined up. ${err instanceof Error ? err.message : ""}`.trim() };
-  }
 }
 
 // ---------- COPY IN / STORY VIEW ----------
 
 const LABEL_OF: Record<RoleId, RoleLabel> = { display: "DISPLAY", title: "TITLE", heading: "HEADING", body: "BODY", small: "SMALL" };
 
-type DeckBox = CopyBox & { el: TextEl; p: Placed & { el: TextEl }; locked: boolean; fields: boolean; flowed: boolean; tabs: boolean; spacerSize?: number };
+type DeckBox = IdentifiedBox & { el: TextEl; p: Placed & { el: TextEl }; locked: boolean; fields: boolean; flowed: boolean; tabs: boolean; spacerSize?: number };
 
 /** The author's words of a box: our marks, spacers and leader runs taken out; field values kept. */
 // the author's own joiners (emoji, Persian, Indic) stay; only our marks go
@@ -679,7 +698,7 @@ async function deckBoxes(page: Page, slide: number, roleBySize: Map<string, Role
     for (const r of sp) if (r.text.includes(SPACER)) spacerSize = r.formatting?.fontSize;
     // a box on a locked page or in a locked group is locked too; a box that only hangs its quotes is flowed too
     const locked = pageLocked || isLocked(p.el) || (!!p.parent && isLocked(p.parent));
-    return { slide, label, n, text: wordsOf(raw), el: p.el, p, locked, fields: /\u2064/.test(raw), flowed: FLOWED.test(raw) || decodeHang(raw, 1) > 0, tabs: hasTabRuns(raw), spacerSize };
+    return { slide, label, n, pageId: page.id, fingerprint: JSON.stringify([p.rect, p.el.rotation, sp]), text: wordsOf(raw), el: p.el, p, locked, fields: /\u2064/.test(raw), flowed: FLOWED.test(raw) || decodeHang(raw, 1) > 0, tabs: hasTabRuns(raw), spacerSize };
   });
 }
 
@@ -721,7 +740,7 @@ async function collectDeck(fn?: (boxes: DeckBox[], page: Page, helpers: Helpers)
 /** Story view: all the deck's words in the strict format. */
 export async function exportCopy(): Promise<{ text: string; boxes: number }> {
   const boxes = await collectDeck();
-  return { text: writeCopy(boxes), boxes: boxes.length };
+  return { text: await storyOut(await designKey(),boxes), boxes: boxes.length };
 }
 
 /** Replace only the middle that changed, so formatting at both ends stays. */
@@ -736,11 +755,11 @@ function replaceMinimal(range: TextEl["text"], next: string) {
 
 /** Strict Copy In: check everything first; change nothing unless every line matches. */
 export async function importCopy(src: string, flow: FlowSettings = DEFAULT_FLOW): Promise<Report> {
-  const { boxes: file, problems } = readCopy(src);
+  const deck = await collectDeck();
+  const { boxes: file, problems } = await storyIn(await designKey(),src,deck);
   if (problems.length) return { ok: false, message: `Nothing changed. ${problems.length} ${problems.length === 1 ? "line needs" : "lines need"} fixing.`, notes: problems.slice(0, 12).map((p) => `Line ${p.line}: ${p.message}`) };
   if (file.length === 0) return { ok: false, message: "The copy is empty." };
   // pass 1: check against the deck
-  const deck = await collectDeck();
   const m = matchCopy(file, deck);
   const errs = [...m.problems];
   for (const c of m.changes) {
@@ -751,12 +770,22 @@ export async function importCopy(src: string, flow: FlowSettings = DEFAULT_FLOW)
   if (errs.length) return { ok: false, message: `Nothing changed. The copy and the deck don't match in ${errs.length} ${errs.length === 1 ? "place" : "places"}.`, notes: errs.slice(0, 12) };
   if (m.changes.length === 0) return { ok: true, message: "The deck already has exactly this copy." };
   // pass 2: apply, matching boxes by slide and label again
+  const before = new Map<string,DeckBox[]>();
+  for (const box of deck) {
+    if (!before.has(box.pageId)) before.set(box.pageId,[]);
+    before.get(box.pageId)?.push(box);
+  }
   const want = new Map(m.changes.map((c) => [`${c.box.slide}|${c.box.label}|${c.box.n}`, { text: c.text, from: c.box.text }]));
   let done = 0;
   let stale = false;
   const relineup: number[] = [];
   const unflowed: number[] = [];
   await collectDeck(async (boxes, page) => {
+    if (pageProof(boxes) !== pageProof(before.get(page.id) ?? []) ||
+        boxes[0]?.slide !== before.get(page.id)?.[0]?.slide) {
+      stale = true;
+      return;
+    }
     for (const b of boxes) {
       const w = want.get(`${b.slide}|${b.label}|${b.n}`);
       if (w === undefined) continue;
@@ -796,14 +825,14 @@ export async function importCopy(src: string, flow: FlowSettings = DEFAULT_FLOW)
 
 // ---------- TEXT SCRAMBLE ----------
 
-export type ScrambleSettings = { seed: string; keep: string; numbers: boolean };
+export type ScrambleSettings = { seed: string; keep: string; numbers: boolean; phrases?:string };
 const DEFAULT_SEED = "scramble";
 
 /**
  * Swap the words for invented words of the same shape, keeping every style.
  * Run it on a copy of the deck: the original words are not kept.
  */
-export async function scrambleDeck(scope: "page" | "deck", o: ScrambleSettings, flow: FlowSettings = DEFAULT_FLOW): Promise<Report> {
+export async function scrambleDeck(scope: PageScope, o: ScrambleSettings, flow: FlowSettings = DEFAULT_FLOW): Promise<Report> {
   const keep = o.keep.trim() ? createWordMatcher(o.keep.split(/[\n,]/).map((x) => x.trim()).filter(Boolean)) : undefined;
   // no seed typed still means a fixed seed: the same deck and settings always give the same words
   const scr = createScrambler({ seed: o.seed.trim() || DEFAULT_SEED, scrambleNumbers: o.numbers });
@@ -811,6 +840,7 @@ export async function scrambleDeck(scope: "page" | "deck", o: ScrambleSettings, 
   let locked = 0;
   let tabbed = 0;
   const r = await overPages(scope, async (page, helpers) => {
+    splitCopiedThreads(placedElements(page));
     const reflow: (Placed & { el: TextEl })[] = [];
     const threads = new Set<number>();
     for (const p of placedElements(page)) {
@@ -822,7 +852,7 @@ export async function scrambleDeck(scope: "page" | "deck", o: ScrambleSettings, 
       const range = p.el.text;
       const src = range.readPlaintext();
       // {title}, {page} and the rest stay as typed, so Deck Details still finds them
-      const out = keepPlaceholders(src, scr.scramble(src, keep ? (tok) => !keep(tok) : undefined));
+      const out = keepPhrases(src,keepPlaceholders(src, scr.scramble(src, keep ? (tok) => !keep(tok) : undefined)),o.phrases??"");
       if (out === src) continue;
       if (hasTabRuns(src)) tabbed++;
       const runs = buildReplacementRuns(src, out);
@@ -833,8 +863,14 @@ export async function scrambleDeck(scope: "page" | "deck", o: ScrambleSettings, 
       else if (FLOWED.test(src) && !(tag && tag.index >= CAP_INDEX)) reflow.push(p as Placed & { el: TextEl });
     }
     // word widths changed: set wrapped text and columns again
-    for (const p of reflow) await flowOne(p, placedElements(page), flow);
-    for (const id of threads) await layoutThread(page, helpers, placedElements(page), id, undefined, flow);
+    for (const p of reflow) {
+      const result = await flowOne(p, placedElements(page), flow);
+      if (!result.ok) throw new Error("Nothing synced. " + result.message);
+    }
+    for (const id of threads) {
+      const result = await layoutThread(page, helpers, placedElements(page), id, undefined, flow);
+      if (!result.ok) throw new Error("Nothing synced. " + result.message);
+    }
   });
   const notes = [locked ? `${locked} locked text ${locked === 1 ? "box was" : "boxes were"} left alone.` : "", tabbed ? `${tabbed} lined-up ${tabbed === 1 ? "index or table has" : "indexes or tables have"} new word widths. Press Line up again on ${tabbed === 1 ? "it" : "them"}.` : "", r.locked ? `${r.locked} locked ${r.locked === 1 ? "page" : "pages"} skipped.` : "", "Scrambled copy is a disguise for drafts, not redaction: check names in pictures, notes and file names before sharing."].filter(Boolean);
   return { ok: true, message: `Scrambled ${boxes} text ${boxes === 1 ? "box" : "boxes"}. One Undo puts it back.`, notes };
@@ -868,7 +904,7 @@ export async function handoverNotes(palette: Palette | undefined, last: Snapshot
     }
   });
   const colours = await scanColours("deck");
-  const story = await exportCopy();
+  const story = { text: writeCopy(await collectDeck()) };
   const meta = await getDesignMetadata().catch(() => ({ title: undefined }));
   const named = new Map((palette?.swatches ?? []).flatMap((sw) => [[normHex(sw.night) ?? "", sw.name], [normHex(sw.day) ?? "", `${sw.name} (day)`]]));
   const lines: string[] = [];

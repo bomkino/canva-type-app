@@ -13,7 +13,7 @@ export function fitHeadline(
   lineHeight: number,
   box: { width: number; height?: number },
   m: Measurer,
-  opts: { maxLines?: number; minSize?: number; maxSize?: number; keepLines?: boolean } = {},
+  opts: { maxLines?: number; minSize?: number; maxSize?: number; keepLines?: boolean; exactLines?:boolean } = {},
 ): FitResult {
   const clean = stripOurs(text).replace(/\s*\n\s*/g, opts.keepLines ? "\n" : " ");
   const minS = opts.minSize ?? 8;
@@ -56,7 +56,13 @@ export function fitHeadline(
         lo = mid;
       } else hi = mid;
     }
-    if (ok && (!best || ok.sizePx > best.sizePx * 1.08)) best = ok;
+    if (ok && (opts.exactLines?k===maxLines:(!best || ok.sizePx > best.sizePx * 1.08))) best = ok;
+  }
+  if(opts.exactLines){
+    if(!best)throw new Error("No fit above the minimum size.");
+    const result=layout(best.sizePx);
+    if(result.lines.length!==maxLines||result.widest>W)throw new Error("Cannot reach the exact line count at this width.");
+    return {sizePx:best.sizePx,lines:result.lines};
   }
   return best ?? { sizePx: minS, lines: [clean] };
 }

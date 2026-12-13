@@ -1,3 +1,6 @@
+import { pagesFor } from "../engine/batch";
+import { unfillEdits } from "../engine/fields";
+import { TAB_RE } from "../engine/tabs";
 // Everything the panel's buttons do. Each action opens the current page (or
 // every page), changes only what it must, and syncs once, so one Undo in
 // Canva takes the whole change back.
@@ -14,7 +17,7 @@ import { flowText } from "../engine/flow";
 import type { BreakChar } from "../engine/markers";
 import { hasTabRuns } from "../engine/tabs";
 import { ZWSP, WJ, decodeHang, decodeThreadTag, encodeHang, encodeThreadTag, stripOurs } from "../engine/markers";
-import { planDropCap } from "../engine/dropcap";
+import { planDropCap, capIndent, capInsertion } from "../engine/dropcap";
 import { planColumns } from "../engine/columns";
 import { fitHeadline } from "../engine/fit";
 import type { CleanupId, StyleRule } from "../engine/rules";
@@ -39,6 +42,18 @@ export type FlowSettings = {
   breakChar: BreakChar;
   /** Hang opening quotes into the margin (optical alignment). */
   hang: boolean;
+  threshold?:number;
+  hangAmount?:number;
+  capMode?:"raised"|"hanging"|"dropped";
+  capLetters?:number;
+  gutter?:number;
+  padding?:number;
+  maxColumnHeight?:number;
+  fitWidth?:number;
+  fitMin?:number;
+  exactLines?:boolean;
+  momentWidth?:number;
+  keepSource?:boolean;
 };
 
 export const DEFAULT_FLOW: FlowSettings = { mode: "pretty", gap: 24, side: "auto", shape: "auto", breakChar: "\n", hang: true };
@@ -58,6 +73,7 @@ export async function onCurrentPage(fn: (page: Page, helpers: Helpers) => Promis
       result = { ok: false, message: "This page type isn't supported." };
       return;
     }
+    if(session.page.locked){result=lockedNote;return;}
     result = await fn(session.page, session.helpers);
     if (result.ok) await session.sync();
   });
@@ -124,6 +140,12 @@ export async function stripBox(p: Placed & { el: TextEl }): Promise<void> {
   }
 }
 
+function nextThread(list:Placed[]){
+  const used=new Set(list.map(p=>p.el.type==="text"?decodeThreadTag(p.el.text.readPlaintext())?.threadId:undefined));
+  for(let id=1;id<=65535;id++)if(!used.has(id))return id;
+  throw new Error("No thread IDs left.");
+}
+
 /** Copy-pasted columns and drop caps share a thread id. Give every copy its own id before anything is merged. */
 export function splitCopiedThreads(list: Placed[]): void {
   const byThread = new Map<number, Map<number, (Placed & { el: TextEl })[]>>();
@@ -138,8 +160,11 @@ export function splitCopiedThreads(list: Placed[]): void {
   }
   for (const slots of byThread.values()) {
     const copies = Math.max(...[...slots.values()].map((v) => v.length));
+    if (copies > 1 && [...slots.values()].some(boxes => boxes.length !== copies || boxes.some(b => b.el.locked || b.inGroup))) {
+      throw new Error("Incomplete, locked or grouped thread copies. Separate the copies before re-flowing.");
+    }
     for (let k = 1; k < copies; k++) {
-      const fresh = Math.floor(Math.random() * 60000) + 1;
+      const fresh = nextThread(list);
       for (const boxes of slots.values()) {
         // copies sit together: the k-th box of each slot, top to bottom then left to right, is copy k
         const b = [...boxes].sort((p, q) => p.rect.top - q.rect.top || p.rect.left - q.rect.left)[k];
@@ -182,7 +207,7 @@ export function flowSelected(plain: string, s: FlowSettings): Promise<Report> {
 export async function flowOne(target: Placed & { el: TextEl }, list: Placed[], s: FlowSettings, allowThread = false): Promise<Report> {
   if (hasList(target.el.text)) return listNote;
   const range = target.el.text;
-  if ((target.el as { locked?: boolean }).locked) return lockedNote;
+  if (target.el.locked || target.parent?.locked) return lockedNote;
   const before = range.readPlaintext();
   const tag = decodeThreadTag(before);
   if (tag && tag.index < CAP_BODY && !allowThread) return { ok: false, message: "This box is part of columns. Press Re-flow this page." };
@@ -193,7 +218,7 @@ export async function flowOne(target: Placed & { el: TextEl }, list: Placed[], s
   await stripBox(target); // un-hung and back at the author's position
   const m = await measureFor(range);
   const per = await paragraphSpecs(range, m);
-  const { obstacles, notes } = await obstaclesFor(target, list, s.shape);
+  const { obstacles, notes } = await obstaclesFor(target, list, s.shape,s.threshold);
   let dropCap: { lines: number; indent: number } | undefined;
   if (tag && tag.index === CAP_BODY) {
     const cap = list.find((p) => {
@@ -204,12 +229,12 @@ export async function flowOne(target: Placed & { el: TextEl }, list: Placed[], s
     if (cap && cap.el.type === "text") {
       const ct = decodeThreadTag(cap.el.text.readPlaintext());
       const lines = (ct?.index ?? CAP_INDEX + 3) - CAP_INDEX;
-      dropCap = { lines, indent: cap.rect.left + cap.rect.width * 0.87 - target.rect.left + m.spec.sizePx * 0.5 };
+      dropCap = { lines, indent: cap.rect.left+cap.rect.width*0.87<=target.rect.left ? 0 : Math.max(0,cap.rect.left + cap.rect.width * 0.87 - target.rect.left + m.spec.sizePx * 0.5) };
     }
   }
   const clean = range.readPlaintext();
   const wantHang = s.hang && !dropCap && !target.inGroup && !allowThread && (m.fmt.textAlign ?? "start") === "start" && /(^|\n)\s*[“"‘'«]/.test(clean);
-  const hangPx = wantHang ? Math.round(m.spec.sizePx * HANG_EM) : 0;
+  const hangPx = wantHang ? Math.round(m.spec.sizePx * (s.hangAmount??HANG_EM)) : 0;
   // the box moves left once so the quote marks sit outside the text edge; undone the same way
   const el = target.el as unknown as { left: number };
   const box = { ...target.rect };
@@ -251,17 +276,22 @@ export function restoreSelected(plain: string): Promise<Report> {
     const list = placedElements(page);
     const target = findTextByPlain(list, plain);
     if (!target) return notFound;
+    if(target.el.locked||target.parent?.locked)return lockedNote;
     const tag = decodeThreadTag(target.el.text.readPlaintext());
     if (tag && tag.index < CAP_BODY) return joinColumns(page, helpers, list, tag.threadId);
     if (tag && (tag.index === CAP_BODY || tag.index >= CAP_INDEX)) return removeDropCap(page, list, tag.threadId);
     await stripBox(target);
     removeSpacers(target.el.text);
+    const range=target.el.text;
+    for(const m of [...range.readPlaintext().matchAll(TAB_RE)].reverse()) range.replaceText({index:m.index,length:m[0].length},"\t");
+    for(const {index,length,text} of unfillEdits(range.readPlaintext()))range.replaceText({index,length},text);
+    for(const m of [...range.readPlaintext().matchAll(/\u2061(?:[\u200C\u200D]{64}\u200D?)?[\u200C\u200D]{8}\u2061/g)].reverse())range.replaceText({index:m.index,length:m[0].length},"");
     return { ok: true, message: "Back to the original text." };
   });
 }
 
 /** Re-flow every text we've set on this page (or the whole deck). */
-export async function reflowAll(s: FlowSettings, scope: "page" | "deck"): Promise<Report> {
+export async function reflowAll(s: FlowSettings, scope: PageScope): Promise<Report> {
   let count = 0;
   const notes: string[] = [];
   const failed: string[] = [];
@@ -271,6 +301,7 @@ export async function reflowAll(s: FlowSettings, scope: "page" | "deck"): Promis
     const threads = new Set<number>();
     for (const p of list) {
       if (p.el.type !== "text") continue;
+      if (p.el.locked || p.parent?.locked) continue;
       const t = p.el.text.readPlaintext();
       if (!t.includes(ZWSP) && !t.includes("\u2063")) continue;
       const tag = decodeThreadTag(t);
@@ -290,25 +321,11 @@ export async function reflowAll(s: FlowSettings, scope: "page" | "deck"): Promis
       else failed.push(r.message);
     }
   };
-  if (scope === "page") {
-    const r = await onCurrentPage(async (page, helpers) => {
-      await doPage(page, helpers);
-      return { ok: true, message: "" };
-    });
-    if (!r.ok) return r;
-  } else {
-    await openDesign({ type: "all_pages" }, async (session) => {
-      for (const ref of session.pageRefs.toArray()) {
-        await session.helpers.openPage(ref, async (opened) => {
-          if (opened.page.type !== "absolute") return;
-          await doPage(opened.page, opened.helpers);
-        });
-      }
-      await session.sync();
-    });
-  }
-  if (failed.length) notes.unshift(`${failed.length} ${failed.length === 1 ? "box was" : "boxes were"} skipped: ${[...new Set(failed)].join(" ")}`);
-  return { ok: count > 0 || failed.length === 0, message: count ? `Re-flowed ${count} text ${count === 1 ? "box" : "boxes"}.` : failed.length ? "Couldn't re-flow anything." : "Nothing set by this app here yet.", notes: [...new Set(notes)] };
+  await eachPage(scope, async (page, helpers) => {
+    await doPage(page, helpers);
+    if (failed.length) throw new Error("Nothing synced. " + failed[0]);
+  }, true);
+  return { ok: true, message: count ? `Re-flowed ${count} text ${count === 1 ? "box" : "boxes"}.` : "Nothing set by this app here yet.", notes: [...new Set(notes)] };
 }
 
 // ---------- PARAGRAPH SPACING ----------
@@ -323,7 +340,7 @@ export function spaceParagraphs(plain: string, em: number, s: FlowSettings): Pro
     const list = placedElements(page);
     const target = findTextByPlain(list, plain);
     if (!target) return notFound;
-    if ((target.el as { locked?: boolean }).locked) return lockedNote;
+    if (target.el.locked || target.parent?.locked) return lockedNote;
     const range = target.el.text;
     const tg = decodeThreadTag(range.readPlaintext());
     if (tg) return { ok: false, message: tg.index >= CAP_BODY ? "This text has a drop cap. Press Back to original text first." : "This box is part of columns. Press Back to original text first." };
@@ -364,16 +381,17 @@ export function addDropCap(plain: string, lines: number, s: FlowSettings): Promi
     const target = findTextByPlain(list, plain);
     if (!target) return notFound;
     if (target.inGroup) return groupNote;
-    if ((target.el as { locked?: boolean }).locked) return lockedNote;
+    if (target.el.locked || target.parent?.locked) return lockedNote;
     const range = target.el.text;
     if (decodeThreadTag(range.readPlaintext())) return { ok: false, message: "This text already has a drop cap or columns. Press Back to original text first." };
     if (hasList(range)) return listNote;
     await stripBox(target);
     const m = await measureFor(range);
     const text = range.readPlaintext();
-    const plan = planDropCap(text, m.spec, m.lineHeight, target.rect, measurer(), { lines });
+    const plan = planDropCap(text, m.spec, m.lineHeight, target.rect, measurer(), { lines,letters:s.capLetters,placement:s.capMode });
     if (!plan) return { ok: false, message: "The text needs to start with a letter or number." };
-    const id = Math.floor(Math.random() * 60000) + 1;
+    if(plan.capBox.left<0||plan.capBox.top<0||plan.indent>=target.rect.width)return {ok:false,message:"Leave more space for the cap."};
+    const id = nextThread(list);
     // take the letter out of the body, tag the body
     const lead = text.length - text.trimStart().length;
     range.replaceText({ index: lead, length: plan.letter.length }, "");
@@ -390,7 +408,7 @@ export function addDropCap(plain: string, lines: number, s: FlowSettings): Promi
       top: plan.capBox.top,
       left: plan.capBox.left,
       width: Math.max(10, plan.capBox.width),
-      text: { regions: [{ text: encodeThreadTag(id, CAP_INDEX + plan.lines) + plan.letter, formatting: clean(fmt) }] },
+      text: { regions: [{ text: encodeThreadTag(id, CAP_INDEX + plan.lines) + plan.letter + capIndent(lead), formatting: clean(fmt) }] },
     });
     page.elements.insertAfter(target.el, capState);
     const fresh = placedElements(page);
@@ -407,13 +425,17 @@ function removeDropCap(page: Page, list: Placed[], id: number): Report {
     if (p.el.type !== "text") continue;
     const t = decodeThreadTag(p.el.text.readPlaintext());
     if (!t || t.threadId !== id) continue;
+    if ((t.index >= CAP_INDEX && cap) || (t.index === CAP_BODY && body)) throw new Error("Duplicate drop cap link. Re-flow the page first.");
     if (t.index >= CAP_INDEX) cap = p;
     if (t.index === CAP_BODY) body = p;
   }
   if (!cap || !body || cap.el.type !== "text" || body.el.type !== "text") return { ok: false, message: "Couldn't find both parts of the drop cap." };
+  if(cap.inGroup||body.inGroup)return groupNote;
+  if(cap.el.locked||body.el.locked)return lockedNote;
   const letter = stripOurs(cap.el.text.readPlaintext());
   stripRange(body.el.text);
-  body.el.text.replaceText({ index: 0, length: 0 }, letter);
+  const at = capInsertion(cap.el.text.readPlaintext(), body.el.text.readPlaintext());
+  body.el.text.replaceText({ index: at, length: 0 }, letter);
   if (!cap.inGroup) page.elements.delete(cap.el);
   return { ok: true, message: "Drop cap removed; the letter is back in the text." };
 }
@@ -426,10 +448,10 @@ export function makeColumns(plain: string, count: number, gutter: number, s: Flo
     const target = findTextByPlain(list, plain);
     if (!target) return notFound;
     if (target.inGroup) return groupNote;
-    if ((target.el as { locked?: boolean }).locked) return lockedNote;
+    if (target.el.locked || target.parent?.locked) return lockedNote;
     const tag = decodeThreadTag(target.el.text.readPlaintext());
     if (tag && tag.index >= CAP_BODY) return { ok: false, message: "Take the drop cap off first (Back to original text), then make columns." };
-    const id = tag && tag.index < CAP_BODY ? tag.threadId : Math.floor(Math.random() * 60000) + 1;
+    const id = tag && tag.index < CAP_BODY ? tag.threadId : nextThread(list);
     if (!tag) target.el.text.replaceText({ index: 0, length: 0 }, encodeThreadTag(id, 0));
     return layoutThread(page, helpers, placedElements(page), id, { count, gutter }, s);
   });
@@ -451,6 +473,8 @@ export async function layoutThread(
     .sort((a, b) => (a.tag?.index ?? 0) - (b.tag?.index ?? 0))
     .map((x) => x.p);
   if (boxes.length === 0) return { ok: false, message: "Couldn't find the columns." };
+  if (boxes.some((b,i)=>decodeThreadTag(b.el.text.readPlaintext())?.index!==i)) throw new Error("Duplicate or incomplete columns. Check each box before joining.");
+  if(boxes.some(b=>b.el.locked))return lockedNote;
   if (boxes.some((b) => b.inGroup)) return groupNote; // before anything is touched
   const first = boxes[0];
   const last = boxes[boxes.length - 1];
@@ -488,6 +512,7 @@ export async function layoutThread(
     mode: s.mode,
     breakChar: s.breakChar,
     threadId: id,
+    maxHeight:count>1?s.maxColumnHeight||undefined:undefined,
   });
 
   // where each column's text sits in the story: count visible characters, which
@@ -582,12 +607,16 @@ export const clean = (f: Partial<RichtextFormatting>): Partial<RichtextFormattin
 
 // ---------- FIT ----------
 
+function perStyleChanges(range:TextEl["text"]){
+  return new Set(range.readTextRegions().map(({formatting:f})=>JSON.stringify([f?.fontRef,f?.fontStyle,f?.fontWeight,f?.fontSize,f?.letterSpacingEm,f?.lineHeightEm]))).size>1;
+}
+
 export function fitSelected(plain: string, maxLines: number, s: FlowSettings): Promise<Report> {
   return onCurrentPage(async (page) => {
     const list = placedElements(page);
     const target = findTextByPlain(list, plain);
     if (!target) return notFound;
-    if ((target.el as { locked?: boolean }).locked) return lockedNote;
+    if (target.el.locked || target.parent?.locked) return lockedNote;
     const range = target.el.text;
     if (decodeThreadTag(range.readPlaintext())) return { ok: false, message: "Fit works on a plain text box. Press Back to original text first." };
     await stripBox(target);
@@ -595,7 +624,17 @@ export function fitSelected(plain: string, maxLines: number, s: FlowSettings): P
     const text = range.readPlaintext();
     // the author's own line breaks stay; each paragraph gets at least one line
     const pars = text.split("\n").filter((t) => t.trim()).length;
-    const r = fitHeadline(text, m.spec, m.lineHeight, { width: target.rect.width }, measurer(), { maxLines: Math.max(maxLines, pars), keepLines: true });
+    const width=s.fitWidth?Math.min(s.fitWidth,target.rect.width):target.rect.width;
+    if(s.exactLines&&(pars>maxLines||!m.exact))return {ok:false,message:"Exact fit needs the real font and enough lines for every paragraph."};
+    const r = fitHeadline(text, m.spec, m.lineHeight, { width }, measurer(), { maxLines: Math.max(maxLines, pars), minSize:s.fitMin||8, exactLines:s.exactLines,keepLines: true });
+    if(s.exactLines||s.fitWidth||s.fitMin){
+      if(perStyleChanges(range))return {ok:false,message:"Constrained fit requires one font and size."};
+      const spec={...m.spec,sizePx:r.sizePx};
+      const result=flowText({text,box:{...target.rect,width},font:spec,lineHeight:m.lineHeight,align:m.fmt.textAlign??"start",gap:0,mode:"balance",breakChar:s.breakChar,side:"auto",obstacles:[]},measurer());
+      if(result.skipped||result.lines.length>maxLines||(s.exactLines&&result.lines.length!==maxLines)||result.lines.some(l=>l.width>width)||!applyLaid(range,result.text))return {ok:false,message:"Cannot meet the requested limits."};
+      range.formatParagraph({index:0,length:range.readPlaintext().length},{fontSize:r.sizePx});
+      return {ok:true,message:"Fit "+result.lines.length+" lines at "+r.sizePx+" px.",notes:approxNote(m.exact,m.name)};
+    }
     const k = Math.min(800, Math.max(6, Math.floor(r.sizePx))) / m.spec.sizePx;
     if (k < 0.5) return { ok: false, message: "That's a lot of text for a headline. Fit works best on a short heading." };
     // scale every paragraph by the same amount, so a headline keeps its strapline
@@ -609,6 +648,7 @@ export function fitSelected(plain: string, maxLines: number, s: FlowSettings): P
     const fresh = placedElements(page);
     const me = fresh.find((p) => p.el === target.el) ?? target;
     const res = await flowOne(me as Placed & { el: TextEl }, fresh, { ...s, mode: "balance", hang: false });
+    if(!res.ok)return res;
     return { ok: true, message: `Sized to ${Math.floor(r.sizePx)} px on ${r.lines.length} ${r.lines.length === 1 ? "line" : "lines"}.`, notes: res.notes };
   });
 }
@@ -622,7 +662,7 @@ export type TidyKind = "stack" | "spread" | "grid" | "cards";
  * picture that holds them) move with their card. "cards" lays out what's in
  * each card with even padding and gaps, like Figma's auto layout.
  */
-export function tidyPage(kind: TidyKind, gap: number, align: "start" | "center" | "end" = "start"): Promise<Report> {
+export function tidyPage(kind: TidyKind, gap: number, align: "start" | "center" | "end" = "start", cardPadding?:number): Promise<Report> {
   return onCurrentPage(async (page) => {
     const dims = page.dimensions ?? { width: 1920, height: 1080 };
     const g = defaultGrid(dims.width, dims.height);
@@ -660,7 +700,7 @@ export function tidyPage(kind: TidyKind, gap: number, align: "start" | "center" 
         const spanX = Math.max(...kids.map((k) => k.left + k.width)) - Math.min(...kids.map((k) => k.left));
         const spanY = Math.max(...kids.map((k) => k.top + k.height)) - Math.min(...kids.map((k) => k.top));
         const direction = kids.length > 1 && spanX > spanY * 1.5 ? "row" : "column";
-        const padding = Math.max(16, Math.round(Math.min(card.box.width, card.box.height) * 0.08));
+        const padding = cardPadding??Math.max(16, Math.round(Math.min(card.box.width, card.box.height) * 0.08));
         const res = layoutInside(card.box, kids, { direction, padding, gap, align });
         for (const b of res.boxes) {
           const old = target.get(b.id) ?? byId.get(b.id)?.box;
@@ -709,13 +749,13 @@ export function pullQuote(plain: string, s: FlowSettings): Promise<Report> {
     const target = findTextByPlain(list, plain);
     if (!target) return notFound;
     if (target.inGroup) return groupNote;
-    if ((target.el as { locked?: boolean }).locked) return lockedNote;
+    if (target.el.locked || target.parent?.locked) return lockedNote;
     const range = target.el.text;
     const tg = decodeThreadTag(range.readPlaintext());
     if (tg) return { ok: false, message: tg.index >= CAP_BODY ? "This text has a drop cap. Press Back to original text first." : "This box is part of columns. Press Back to original text first." };
-    await stripBox(target as Placed & { el: TextEl });
+    if(!s.keepSource)await stripBox(target as Placed & { el: TextEl });
     const m = await measureFor(range);
-    const raw = range.readPlaintext().trim().replace(/^[“"'‘]+|[”"'’]+$/g, "");
+    const raw = stripOurs(range.readPlaintext()).trim().replace(/^[“"'‘]+|[”"'’]+$/g, "");
     // "quote — Name" or "quote" on one paragraph and the name on the next
     const byLine = raw.split(/\n+/);
     const dash = raw.match(/^([\s\S]*?)[”"’']?\s*[—–―]\s*([^—–―\n]{2,80})$/);
@@ -730,7 +770,7 @@ export function pullQuote(plain: string, s: FlowSettings): Promise<Report> {
     }
     quote = quote.trim().replace(/^[“"'‘]+|[”"'’]+$/g, "");
     const dims = page.dimensions ?? { width: 1920, height: 1080 };
-    const W = Math.min(dims.width * 0.62, Math.max(target.rect.width, dims.width * 0.45));
+    const W = s.momentWidth||Math.min(dims.width * 0.62, Math.max(target.rect.width, dims.width * 0.45));
     const left = Math.max(dims.width * 0.08, target.rect.left);
     const top = target.rect.top;
     const fit = fitHeadline(quote, m.spec, 1.1, { width: W }, measurer(), { maxLines: 4, maxSize: dims.height / 9 });
@@ -751,7 +791,7 @@ export function pullQuote(plain: string, s: FlowSettings): Promise<Report> {
     });
     const markEl = page.elements.insertAfter(target.el, mark);
     const qEl = page.elements.insertAfter(markEl, q);
-    page.elements.delete(target.el);
+    if(!s.keepSource)page.elements.delete(target.el);
     if (who) {
       const a = helpers.elementStateBuilder.createTextElement({
         top: top + fit.lines.length * size * 1.1 + size * 0.5,
@@ -764,31 +804,31 @@ export function pullQuote(plain: string, s: FlowSettings): Promise<Report> {
     const fresh = placedElements(page);
     const me = fresh.find((p) => p.el === qEl);
     if (me) await flowOne(me as Placed & { el: TextEl }, fresh, { ...s, mode: "balance" });
-    return { ok: true, message: "Pull quote made. The original text box was replaced; Undo brings it back." };
+    return { ok: true, message: "Pull quote made. Use Undo to revert." };
   });
 }
 
 const NUM = String.raw`[£$€₹]?\s?\d(?:[\d.,]*\d)?\s?(?:%|×|(?:m|bn|k|x)(?![a-z]))?`;
 
-export function bigNumber(plain: string): Promise<Report> {
+export function bigNumber(plain: string,s:FlowSettings=DEFAULT_FLOW): Promise<Report> {
   return onCurrentPage(async (page, helpers) => {
     const list = placedElements(page);
     const target = findTextByPlain(list, plain);
     if (!target) return notFound;
     if (target.inGroup) return groupNote;
-    if ((target.el as { locked?: boolean }).locked) return lockedNote;
+    if (target.el.locked || target.parent?.locked) return lockedNote;
     const range = target.el.text;
     const tg = decodeThreadTag(range.readPlaintext());
     if (tg) return { ok: false, message: tg.index >= CAP_BODY ? "This text has a drop cap. Press Back to original text first." : "This box is part of columns. Press Back to original text first." };
-    await stripBox(target as Placed & { el: TextEl });
+    if(!s.keepSource)await stripBox(target as Placed & { el: TextEl });
     const m = await measureFor(range);
-    const raw = range.readPlaintext().trim();
+    const raw = stripOurs(range.readPlaintext()).trim();
     const hit = raw.match(new RegExp(NUM, "i"));
     if (!hit || hit.index === undefined) return { ok: false, message: "Couldn't find a number in that text." };
     const num = hit[0].trim();
     const label = (raw.slice(0, hit.index) + " " + raw.slice(hit.index + hit[0].length)).replace(/\s+/g, " ").replace(/^[\s:–—-]+/, "").trim();
     const dims = page.dimensions ?? { width: 1920, height: 1080 };
-    const W = Math.max(target.rect.width, dims.width * 0.3);
+    const W = s.momentWidth||Math.max(target.rect.width, dims.width * 0.3);
     const fitN = fitHeadline(num, { ...m.spec, weight: 700 }, 0.9, { width: W, height: dims.height * 0.45 }, measurer(), { maxLines: 1 });
     const size = Math.floor(fitN.sizePx);
     const base = { fontRef: m.fmt.fontRef as FontRef | undefined, color: m.fmt.color };
@@ -799,7 +839,7 @@ export function bigNumber(plain: string): Promise<Report> {
       text: { regions: [{ text: num, formatting: clean({ ...base, fontSize: size, lineHeightEm: 0.9, fontWeight: "bold" }) }] },
     });
     const nEl = page.elements.insertAfter(target.el, n);
-    page.elements.delete(target.el);
+    if(!s.keepSource)page.elements.delete(target.el);
     if (label) {
       const l = helpers.elementStateBuilder.createTextElement({
         top: target.rect.top + size * 0.95,
@@ -881,24 +921,40 @@ export async function pageParagraphs(page: Page): Promise<Para[]> {
   return paras;
 }
 
-/** Visit the current page or every page, inside one editing session. */
-export async function eachPage(scope: "page" | "deck", fn: (page: Page) => Promise<void>, save: boolean) {
+export type PageScope = "page" | "deck" | { pages: string };
+
+/** Each operation owns one editing session. The callback receives the absolute deck index. */
+export async function eachPage(
+  scope: PageScope,
+  fn: (page: Page, helpers: Helpers, index: number, total: number) => Promise<void>,
+  save: boolean,
+) {
+  let locked = 0;
   if (scope === "page") {
     await openDesign({ type: "current_page" }, async (session) => {
-      if (session.page.type !== "absolute") return;
-      await fn(session.page);
+      if (session.page.type !== "absolute") throw new Error("Open a fixed layout page.");
+      if (save && session.page.locked) throw new Error("This page is locked.");
+      await fn(session.page, session.helpers, 0, 1);
       if (save) await session.sync();
     });
-    return;
+  } else {
+    await openDesign({ type: "all_pages" }, async (session) => {
+      const refs = session.pageRefs.toArray();
+      const numbers = pagesFor(scope === "deck" ? "all" : scope.pages, refs.length);
+      for (const number of numbers) {
+        const ref = refs[number - 1];
+        if (ref.type !== "absolute") throw new Error("Unsupported page " + number + ". Narrow the range.");
+        if (save && ref.locked) { locked++; continue; }
+        const result = await session.helpers.openPage(ref, async (o) => {
+          if (save && o.page.locked) { locked++; return; }
+          await fn(o.page, o.helpers, number - 1, refs.length);
+        });
+        if (result.status !== "executed") throw new Error("Unable to open page " + number + ". Nothing synced.");
+      }
+      if (save && locked < numbers.length) await session.sync();
+    });
   }
-  await openDesign({ type: "all_pages" }, async (session) => {
-    for (const ref of session.pageRefs.toArray()) {
-      await session.helpers.openPage(ref, async (o) => {
-        if (o.page.type === "absolute") await fn(o.page);
-      });
-    }
-    if (save) await session.sync();
-  });
+  return { locked };
 }
 
 export const sampleOf = (p: Para, i: number) => ({ key: String(i), fontSize: p.size, fontName: p.font, chars: p.chars });
@@ -909,7 +965,7 @@ const mostCommonOf = (xs: (number | undefined)[]) => {
 };
 
 /** Read the deck's roles. Line height and tracking start from what's already there. */
-export async function scanRoles(scope: "page" | "deck"): Promise<{ roles: RoleStyle[]; count: number }> {
+export async function scanRoles(scope: PageScope): Promise<{ roles: RoleStyle[]; count: number }> {
   const paras: Para[] = [];
   await eachPage(scope, async (page) => void paras.push(...(await pageParagraphs(page))), false);
   const { roles, assign } = detectRoles(paras.map(sampleOf));
@@ -928,7 +984,7 @@ export async function scanRoles(scope: "page" | "deck"): Promise<{ roles: RoleSt
  * the whole scope (not page by page), so "body" means the same size everywhere.
  * All-caps paragraphs keep their own tracking (caps need more air).
  */
-export async function applyRoles(roles: RoleStyle[], scanned: RoleStyle[], scope: "page" | "deck"): Promise<Report> {
+export async function applyRoles(roles: RoleStyle[], scanned: RoleStyle[], scope: PageScope): Promise<Report> {
   // only what the user changed is written; nothing changed means nothing happens
   const changes = roles
     .map((r) => {
@@ -984,7 +1040,7 @@ export async function applyRules(
   on: Set<CleanupId>,
   names: string[],
   styles: StyleRule[],
-  scope: "page" | "deck",
+  scope: PageScope,
   flow: FlowSettings = DEFAULT_FLOW,
 ): Promise<Report> {
   let edits = 0;
@@ -999,7 +1055,7 @@ export async function applyRules(
     const threads = new Set<number>();
     for (const p of list) {
       if (p.el.type !== "text") continue;
-      if ((p.el as { locked?: boolean }).locked) {
+      if (p.el.locked || p.parent?.locked) {
         locked++;
         continue;
       }
@@ -1037,25 +1093,16 @@ export async function applyRules(
         else if (tag.index === CAP_BODY) reflow.push(tp);
       }
     }
-    for (const tp of reflow) await flowOne(tp, placedElements(page), flow);
-    for (const id of threads) await layoutThread(page, helpers, placedElements(page), id, undefined, flow);
+    for (const tp of reflow) {
+      const result = await flowOne(tp, placedElements(page), flow);
+      if (!result.ok) throw new Error("Nothing synced. " + result.message);
+    }
+    for (const id of threads) {
+      const result = await layoutThread(page, helpers, placedElements(page), id, undefined, flow);
+      if (!result.ok) throw new Error("Nothing synced. " + result.message);
+    }
   };
-  if (scope === "page") {
-    await openDesign({ type: "current_page" }, async (session) => {
-      if (session.page.type !== "absolute") return;
-      await work(session.page, session.helpers);
-      await session.sync();
-    });
-  } else {
-    await openDesign({ type: "all_pages" }, async (session) => {
-      for (const ref of session.pageRefs.toArray()) {
-        await session.helpers.openPage(ref, async (o) => {
-          if (o.page.type === "absolute") await work(o.page, o.helpers);
-        });
-      }
-      await session.sync();
-    });
-  }
+  await eachPage(scope, work, true);
   const notes = locked ? [`${locked} locked text ${locked === 1 ? "box was" : "boxes were"} left alone.`] : [];
   return { ok: true, message: edits ? `Made ${edits} ${edits === 1 ? "fix" : "fixes"}. Wrapped text was re-set.` : "Nothing to fix.", notes };
 }
@@ -1236,6 +1283,7 @@ export type StandOutOptions = {
   grain: number;
   /** Also paint the page background in the same colour, so the picture sits in it seamlessly. */
   matchPage: boolean;
+  offset?:number;
 };
 
 export const DEFAULT_STAND_OUT: StandOutOptions = {
@@ -1310,7 +1358,7 @@ export async function standOut(plain: string, o: StandOutOptions): Promise<Repor
   const scale = Math.min(1, 1400 / Math.max(r.width, r.height));
   const w = Math.max(16, Math.round(r.width * scale));
   const h = Math.max(16, Math.round(r.height * scale));
-  const px = renderFeather({ ...o, from: side, color: colour, color2: o.colour === "custom" ? o.custom2 : undefined, melt, seed: Math.floor(Math.random() * 9999) + 1 }, w, h, sub);
+  const px = renderFeather({ ...o, from: side, color: colour, color2: o.colour === "custom" ? o.custom2 : undefined, melt, seed: 11 }, w, h, sub);
   const c = document.createElement("canvas");
   c.width = w;
   c.height = h;

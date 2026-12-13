@@ -146,7 +146,8 @@ export function flowText(inp: FlowInput, m: Measurer): FlowResult {
     const par = paragraphs[p];
     const font = inp.paragraphFonts?.[p] ?? inp.font;
     const lh = font.sizePx * (inp.paragraphLineHeights?.[p] ?? inp.lineHeight);
-    const minSlot = inp.minSlot ?? Math.max(font.sizePx * 7, Math.min(W * 0.3, font.sizePx * 12));
+    // A full-width line is always usable, even if a headline is only a few glyphs wide.
+    const minSlot = Math.min(W, inp.minSlot ?? Math.max(font.sizePx * 7, Math.min(W * 0.3, font.sizePx * 12)));
     const banned = new Set<number>(); // row tops where a word can't fit beside the picture
     const glyph = (ch: string) => (m.hasGlyph ? m.hasGlyph(ch, font) : true);
     const unit = {

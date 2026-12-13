@@ -25,6 +25,7 @@ export type TabInput = {
   kind: "index" | "table";
   /** Space between columns in a table, in em. */
   gutterEm?: number;
+  decimal?: "." | ",";
 };
 
 export type TabResult = { text: string; warnings: string[]; columns: number };
@@ -77,6 +78,24 @@ export function layoutTabs(inp: TabInput, m: Measurer): TabResult {
 
   // column boxes: tables share the width by content; an index pushes the last column to the right edge
   const widest = Array.from({ length: cols }, (_, c) => Math.max(0, ...rows.map((r, i) => (r[c] !== undefined ? cellW(r[c], i) : 0))));
+  // The first column has no leading tab to adjust. In subsequent numeric
+  // columns reserve room for the largest integral AND fractional parts.
+  const before=(cell:string,i:number)=>{
+    const dot=cell.lastIndexOf(inp.decimal??".");
+    return cellW(dot<0?cell:cell.slice(0,dot),i);
+  };
+  const decimalX=new Map<number,number>();
+  if(inp.decimal&&inp.kind==="table")for(let c=1;c<cols;c++){
+    if(align[c]!=="right")continue;
+    let left=0,right=0;
+    rows.forEach((r,i)=>{
+      if(!i||!r[c])return;
+      const w=before(r[c],i);
+      left=Math.max(left,w);right=Math.max(right,cellW(r[c],i)-w);
+    });
+    widest[c]=Math.max(widest[c],left+right);
+    decimalX.set(c,widest[c]-right);
+  }
   const gut = (inp.gutterEm ?? 1.2) * inp.font.sizePx;
   const starts: number[] = [];
   if (inp.kind === "index") {
@@ -107,7 +126,7 @@ export function layoutTabs(inp: TabInput, m: Measurer): TabResult {
     for (let c = 1; c < r.length; c++) {
       const cell = r[c];
       const w = cellW(cell, i);
-      const target = align[c] === "right" ? starts[c] + widest[c] - w : starts[c];
+      const target = decimalX.has(c)&&i>0?starts[c]+(decimalX.get(c)??0)-before(cell,i):align[c] === "right" ? starts[c] + widest[c] - w : starts[c];
       let gap = target - x;
       if (gap < m.width(" ", f)) {
         warnings.push(`Row ${i + 1} is too long to line up. Shorten it or widen the box.`);

@@ -4,8 +4,6 @@
 
 ## Now
 
-- [ ] Build the deterministic tool upgrades in [100x.md](100x.md) and verify offline before Canva access (Kay, 2026-12-13)
-
 - [ ] Decide what the page is (the placeholder now serves with noindex: 200, checked 2026-12-13)
 
 ## Next
@@ -15,7 +13,7 @@
 - [ ] Once it works in Canva, decide private app or public listing.
 - [ ] Free tools for Canva, open source under CC0 ("This is open source too. CC0." Kay, 2026-12-09)
 
-- [ ] Wish list: hyphenation for justified text (Kay, 2026-12-10, from the studio's private notes)
+- [ ] Check explicit discretionary hyphens on justified paragraphs in Canva, PDF and PPTX (Kay, 2026-12-10)
 
 ## Blocked
 
@@ -23,12 +21,17 @@
 
 ## Done
 
+- [x] Feasibility, measurable goals, second review, batch tools, upgrades across the six tabs, offline PDF tools and font checks. See [100x.md](100x.md) for the evidence and host gates (Kay, 2026-12-13).
+- [x] Added manual hyphenation points for exact words (Kay, 2026-12-10).
+
 - [x] PR #1 merged into `main` (Kay, 2026-12-13)
 
 - [x] App code written: 57 unit tests pass, `tsc` clean, every string translatable (PR #1, 2026-12-08)
 - [x] Public repo with the CC0 `LICENSE`, placeholder page, studio notes (2026-12-09)
 
 ## Log
+
+- 2026-12-13 02:27 Offline checks passed. 83 Jest and four Python tests. Developer Portal access will follow later.
 
 - 2026-12-13 01:30 PR #1 merged on Kay's word; `npm ci` needed `legacy-peer-deps` (now in `.npmrc`).
 - 2026-12-13 01:25 Audit: everything from the old private bundle is in this repo (all 4 of its commits are on the PR #1 branch). Added Kay's hyphenation wish from the studio's notes. The Pages placeholder now serves.

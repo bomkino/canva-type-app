@@ -11,7 +11,13 @@ export const measurer = (() => {
   return () => (m ??= new CanvasMeasurer());
 })();
 
-const loaded = new Map<string, Promise<boolean>>();
+const loaded = new Map<string, Promise<FontFace[]>>();
+async function unload(name:string) {
+  const key=name.toLowerCase();
+  const existing=loaded.get(key);
+  loaded.delete(key);
+  if(existing)for(const face of await existing)document.fonts.delete(face);
+}
 const TAUGHT_KEY = "cta-taught-fonts-v1";
 
 /** Family name we register in the iframe for a Canva font name. */
@@ -36,8 +42,12 @@ export function bundledFontNames(): string[] {
 }
 
 /** Save a font file the user picked, under the Canva font name it belongs to. */
-export async function teachFont(name: string, file: File, weight = "100 1000", style = "normal") {
+export async function teachFont(name: string, file: File, weight = "400", style = "normal") {
+  name=name.trim();
+  if(!name || /["\\\r\n]/.test(name))throw new Error("Enter the font family used in Canva.");
   const buf = await file.arrayBuffer();
+  // Validate before changing either storage or the registered face.
+  await new FontFace(localFamily(name),buf.slice(0),{weight,style}).load();
   let bin = "";
   const bytes = new Uint8Array(buf);
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -47,45 +57,53 @@ export async function teachFont(name: string, file: File, weight = "100 1000", s
   try {
     localStorage.setItem(TAUGHT_KEY, JSON.stringify(list));
   } catch {
-    // storage full: keep it for this session only
+    throw new Error("Font storage is full or disabled. Remove a saved font and retry.");
   }
-  loaded.delete(name.toLowerCase());
+  await unload(name);
   await ensureFont(name);
 }
 
 const mimeFor = (b64: string) => (b64.startsWith("d09GMg") ? "font/woff2" : b64.startsWith("d09GRg") ? "font/woff" : "font/ttf");
 
-/** Load a Canva font by name. Resolves true when we hold its real file. */
-export function ensureFont(canvaName: string): Promise<boolean> {
+/** Cache only successfully registered faces. An italic cannot stand in for a roman. */
+function facesFor(canvaName:string) {
   const key = canvaName.toLowerCase();
   const hit = loaded.get(key);
   if (hit) return hit;
   const p = (async () => {
-    const faces = [
-      ...readTaught().filter((t) => t.name === key),
+    const sources = [
       ...(BUNDLED_FONTS[key] ?? []),
+      ...readTaught().filter((t) => t.name === key),
     ];
-    if (faces.length === 0) return false;
     const fam = localFamily(canvaName);
-    let ok = false;
-    for (const f of faces) {
+    const faces:FontFace[]=[];
+    for (const f of sources) {
       try {
-        const face = new FontFace(fam, `url(data:${mimeFor(f.data)};base64,${f.data})`, {
+        const face = new FontFace(fam, "url(data:"+mimeFor(f.data)+";base64,"+f.data+")", {
           weight: f.weight,
           style: f.style,
         });
         await face.load();
         document.fonts.add(face);
-        ok = true;
+        faces.push(face);
       } catch {
-        // a bad file: skip it
+        // A face may be unsupported by this browser.
       }
     }
-    if (ok) measurer().markExact(fam);
-    return ok;
+    if (faces.length) measurer().markExact(fam);
+    return faces;
   })();
-  loaded.set(key, p);
+  loaded.set(key,p);
   return p;
+}
+
+export async function ensureFont(canvaName:string) {
+  return (await facesFor(canvaName)).length>0;
+}
+
+export function coversFace(face:Pick<FontFace,"weight"|"style">,weight:number,style:string){
+  const [min,max=min]=face.weight.split(/\s+/).map(Number);
+  return face.style===style&&weight>=min&&weight<=max;
 }
 
 export const WEIGHTS: Record<string, number> = {
@@ -109,12 +127,14 @@ export async function specFor(opts: {
   letterSpacingEm?: number;
 }): Promise<{ spec: FontSpec; exact: boolean }> {
   const name = opts.fontName ?? "Open Sans";
-  const exact = await ensureFont(name);
+  const faces = await facesFor(name);
+  const weight = WEIGHTS[opts.fontWeight ?? "normal"] ?? 400;
+  const exact = faces.some(face=>coversFace(face,weight,opts.fontStyle??"normal"));
   return {
     exact: exact && !!opts.fontName,
     spec: {
-      family: exact ? localFamily(name) : "sans-serif",
-      weight: WEIGHTS[opts.fontWeight ?? "normal"] ?? 400,
+      family: faces.length ? localFamily(name) : "sans-serif",
+      weight,
       italic: opts.fontStyle === "italic",
       sizePx: opts.fontSize,
       letterSpacingEm: opts.letterSpacingEm ?? 0,
@@ -123,12 +143,12 @@ export async function specFor(opts: {
 }
 
 /** Forget a font file the user added. */
-export function forgetFont(name: string) {
+export async function forgetFont(name: string) {
   const list = readTaught().filter((t) => t.name !== name.toLowerCase());
   try {
     localStorage.setItem(TAUGHT_KEY, JSON.stringify(list));
   } catch {
-    // ignore
+    throw new Error("Could not remove this file from local storage.");
   }
-  loaded.delete(name.toLowerCase());
+  await unload(name);
 }
