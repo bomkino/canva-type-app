@@ -4,7 +4,7 @@
 
 ## Now
 
-- [ ] Fix the failed Pages deploy (the site answers 522) and decide what the page is
+- [ ] Decide what the page is (the placeholder now serves with noindex: 200, checked 2026-12-13)
 
 ## Next
 
@@ -12,6 +12,8 @@
 - [ ] Check the open questions the README lists: how the invisible marks behave in PDF and PPTX export, speed on long decks, and a full Copy In round trip
 - [ ] Merge PR #1 once it works in Canva. Then decide private app or public listing.
 - [ ] Free tools for Canva, open source under CC0 ("This is open source too. CC0." Kay, 2026-12-09)
+
+- [ ] Wish list: hyphenation for justified text (Kay, 2026-12-10, from the studio's private notes)
 
 ## Blocked
 
@@ -23,5 +25,7 @@
 - [x] Public repo with the CC0 `LICENSE`, placeholder page, studio notes (2026-12-09)
 
 ## Log
+
+- 2026-12-13 01:25 Audit: everything from the old private bundle is in this repo (all 4 of its commits are on the PR #1 branch). Added Kay's hyphenation wish from the studio's notes. The Pages placeholder now serves.
 
 - 2026-12-09 16:05 Notes filled on `main` and merged into the PR #1 branch. The app hasn't run inside Canva yet.
