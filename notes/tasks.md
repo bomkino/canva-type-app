@@ -8,6 +8,7 @@
 
 ## Next
 
+- [ ] Codex run (Kay, 2026-12-14): follow `notes/codex-brief.md` on `codex/canva-batch-tools`: Preview, prove every tab, then recreate two decks in Canva. Kay's rework is on that branch, not yet a PR.
 - [ ] Create the app in the Canva Developer Portal, then `npm ci`, `npm start` and press Preview. Test every tab on a copy of a deck.
 - [ ] Check the open questions the README lists: how the invisible marks behave in PDF and PPTX export, speed on long decks, and a full Copy In round trip
 - [ ] Once it works in Canva, decide private app or public listing.
